@@ -4,6 +4,9 @@
  *
  ***********************************************/
 
+#include <map>
+#include <set>
+#include <string>
 #include <tuple>
 
 #include "CDataCollectionBase.hpp"
@@ -13,13 +16,14 @@
  * @class CLikwidPerfctr
  * @brief Measurement via LIKWID
  */
-class CLikwidPerfctr : public CDataCollectionBase {
-   public:
+class CLikwidPerfctr : public CDataCollectionBase
+{
+public:
     CLikwidPerfctr(CQueue *, std::chrono::time_point<std::chrono::system_clock>, uint64_t, const Topology::cpuTopology &);
     virtual ~CLikwidPerfctr();
     int measure();
 
-   private:
+private:
     int measureSets();
     int getAvailableGroups(std::vector<std::string> &);
     int prepareMeasurements();
@@ -32,26 +36,36 @@ class CLikwidPerfctr : public CDataCollectionBase {
     Topology::cpuTopology topology;
 
     const std::vector<std::string> defaultSets = {
-    "BRANCH",
-    "CYCLE_ACTIVITY",
-    "CYCLE_STALLS",
-    "DATA",
-    "ENERGY",
-    "FLOPS_SP",
-    "FLOPS_DP",
-    "HBM",
-    "ICACHE",
-    "L2CACHE",
-    "L2",
-    "L3CACHE",
-    "L3",
-    "MEM",
-    "MEM1",
-    "MEM2",
-    "MEMREAD",
-    "MEMWRITE",
-    // "NUMA",
-    "UPI"};
+        "BRANCH",
+        "CYCLE_ACTIVITY",
+        "CYCLE_STALLS",
+        "DATA",
+        "ENERGY",
+        "FLOPS_SP",
+        "FLOPS_DP",
+        "HBM",
+        "ICACHE",
+        "L2CACHE",
+        "L2",
+        "L3CACHE",
+        "L3",
+        "MEM",
+        "MEM1",
+        "MEM2",
+        "MEMREAD",
+        "MEMWRITE",
+        // "NUMA",
+        "UPI"};
 
-    std::map<std::string, std::map<std::string, metricMeta>> metrics;
+    struct LikwidMetricMeta
+    {
+        std::string label;
+        double scale = 1.0;
+        std::string level;
+        std::string byteUnit;
+    };
+
+    std::map<std::string, std::map<std::string, LikwidMetricMeta>> metrics;
+
+    std::set<std::string> unsupportedMetrics;
 };
