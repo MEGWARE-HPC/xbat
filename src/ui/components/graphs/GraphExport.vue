@@ -253,6 +253,12 @@ import { reactive, computed, ref, watch } from "vue";
 import { useDebounceFn } from "@vueuse/core";
 import { deepClone } from "~/utils/misc";
 import { nanoid } from "nanoid";
+import {
+    commonMeasurementUnit,
+    getBaseValues,
+    measurementUnitRatio,
+    parseMeasurementUnit
+} from "~/utils/measurementUnits";
 
 const margins = ["Top", "Bottom", "Left", "Right"];
 
@@ -455,36 +461,40 @@ const exportJSON = computed(() =>
 );
 
 const exportCSV = computed(() => {
-    let headers = "jobId,metric,";
+    const jobs = Object.entries(storeGraph.raw.value);
+    const traces = jobs.flatMap(([, result]) => result.traces);
+    const displayUnit = traces.length
+        ? commonMeasurementUnit(
+              traces.map((trace) => parseMeasurementUnit(trace.unit))
+          )
+        : parseMeasurementUnit("");
+    const unscaled = state.exportUnscaled;
+    const unit = unscaled ? traces[0]?.rawUnit : displayUnit.label;
     let csv = "";
-    let unit = null;
-    let rawUnit = null;
     let maxEntries = 0;
-    for (const [jobId, values] of Object.entries(storeGraph.raw.value)) {
+    for (const [jobId, values] of jobs) {
         for (const trace of values.traces) {
-            const lineEntries = [
-                jobId,
-                trace.name,
-                ...trace[state.exportUnscaled ? "rawValues" : "values"]
-            ];
+            const sourceUnit = parseMeasurementUnit(trace.unit);
+            if (sourceUnit.base !== displayUnit.base) continue;
+            const ratio = measurementUnitRatio(sourceUnit, displayUnit);
+            const samples = unscaled
+                ? getBaseValues(trace)
+                : trace.values.map((value) => value * ratio);
+            const lineEntries = [jobId, trace.name, ...samples];
             csv += lineEntries.join(",") + "\n";
             maxEntries = Math.max(maxEntries, lineEntries.length - 2);
-            if (!unit) {
-                unit = trace.unit;
-                rawUnit = trace.rawUnit;
-            }
         }
     }
     return {
         value:
-            headers +
+            "jobId,metric," +
             range(0, maxEntries)
                 .map((x) => `interval ${x}`)
                 .join(",") +
             "\n" +
             csv,
-        unit: state.exportUnscaled ? rawUnit : unit,
-        isScaled: rawUnit !== unit
+        unit,
+        isScaled: displayUnit.factor !== 1
     };
 });
 

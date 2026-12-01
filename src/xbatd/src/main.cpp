@@ -53,14 +53,16 @@ std::mutex measurementsCanceledMutex;
  *
  * @param signal Number of signal
  */
-void sigHandler(int signal) {
+void sigHandler(int signal)
+{
     CLogging::log("SignalHandler", CLogging::debug, "Caught signal " + std::to_string(signal));
     if (canceled)
         exit(EXIT_FAILURE);
     canceled = true;
 }
 
-statusInfo::~statusInfo() {
+statusInfo::~statusInfo()
+{
     for (auto i = classList.begin(); i != classList.end(); ++i)
         if (*i != nullptr)
             delete *i;
@@ -71,19 +73,25 @@ statusInfo::~statusInfo() {
  *
  * @param statusList List of statusInfo
  */
-void watchdog(std::unique_ptr<statusInfo>& statusList) {
-    do {
+void watchdog(std::unique_ptr<statusInfo> &statusList)
+{
+    do
+    {
         time_t currentTime = Helper::getSecondsSinceEpoch();
-        for (const auto& entry : statusList->classList) {
+        for (const auto &entry : statusList->classList)
+        {
             /* Check whether thread is hung and forcefully terminate it if this is the case.
              * Restart thread on next watchdog execution.
              */
             bool timedOut = (currentTime - entry->getLastHeartbeat() > 2 * entry->getInterval());
             int threadStatus = entry->getThreadStatus();
             // /* Assume that thread is hung if it does not return after grace period of two intervals*/
-            if (timedOut && threadStatus == THREAD_RUNNING) {
+            if (timedOut && threadStatus == THREAD_RUNNING)
+            {
                 entry->forceStop();
-            } else if (threadStatus == THREAD_FORCEFULLY_TERMINATED) {
+            }
+            else if (threadStatus == THREAD_FORCEFULLY_TERMINATED)
+            {
                 /* Thread is not running but job has not yet ended.
                  * Only revive forcefully killed threads since it is an accepted behaviour
                  * for a thread to terminate if measurements could not be executed (e.g. certain tool missing on system).
@@ -96,7 +104,8 @@ void watchdog(std::unique_ptr<statusInfo>& statusList) {
     } while (!canceled);
 }
 
-int measure(config_map& config, Topology::cpuTopology& topology) {
+int measure(config_map &config, Topology::cpuTopology &topology)
+{
     std::unique_ptr<statusInfo> statusList(new statusInfo);
 
     CQueue dataQueue = CQueue();
@@ -111,30 +120,34 @@ int measure(config_map& config, Topology::cpuTopology& topology) {
     ThreadHelper::stop(statusList);
     watchdogThread.join();
 
-    while (!ThreadHelper::terminated(statusList)) {
+    while (!ThreadHelper::terminated(statusList))
+    {
         sleep(1);
     }
 
     return 0;
 }
 
-std::map<std::string, double> benchmarkSystem(Topology::cpuTopology& topology) {
+std::map<std::string, double> benchmarkSystem(Topology::cpuTopology &topology)
+{
     std::map<std::string, double> values;
     if (Helper::writeToFile(BENCHMARK_STATUS_FILE_PATH, "") != 0)
         return values;
 
-    auto generateBenchmarkCommand = [](std::string benchmark, int threads, int sizeInByte) {
+    auto generateBenchmarkCommand = [](std::string benchmark, int threads, uint64_t sizeInBytes)
+    {
         std::string path = "/usr/local/share/xbatd/bin/likwid-bench";
-        std::string workgroup = "-W N:" + std::to_string(sizeInByte / 1024) + "KB:" + std::to_string(threads);
-        return path + " -t " + benchmark + " " + workgroup;
+        return path + " -t " + benchmark + " " + LikwidUnits::benchmarkWorkgroup(sizeInBytes, threads);
     };
 
-    auto benchmarkAvailable = [](std::string& available, std::string benchmark) {
+    auto benchmarkAvailable = [](std::string &available, std::string benchmark)
+    {
         // available benchmarks are suffixed with " -"
         return available.find(benchmark + " -") != std::string::npos;
     };
 
-    auto getValue = [](std::string output, std::string filter) {
+    auto getValue = [](std::string output, std::string filter)
+    {
         Helper::filterLinesNotContaining(std::vector<std::string>{filter}, output, true);
         std::vector<std::string> split;
         Helper::splitStr(output, "\n", split);
@@ -142,7 +155,8 @@ std::map<std::string, double> benchmarkSystem(Topology::cpuTopology& topology) {
     };
 
     std::string available;
-    if (Helper::getCommandOutput("/usr/local/share/xbatd/bin/likwid-bench -a", available) != 0) {
+    if (Helper::getCommandOutput("/usr/local/share/xbatd/bin/likwid-bench -a", available) != 0)
+    {
         Helper::deleteFile(BENCHMARK_STATUS_FILE_PATH);
         return values;
     }
@@ -150,20 +164,24 @@ std::map<std::string, double> benchmarkSystem(Topology::cpuTopology& topology) {
     int threads = topology.coresPerSocket * topology.threadsPerCore * topology.sockets;
 
     std::string output;
-    for (auto& benchmark : flopBenchmarks) {
-        if (!benchmarkAvailable(available, benchmark)) continue;
+    for (auto &benchmark : flopBenchmarks)
+    {
+        if (!benchmarkAvailable(available, benchmark))
+            continue;
         if (Helper::getCommandOutput(generateBenchmarkCommand(benchmark, threads, topology.l1CacheTotal), output) != 0)
             continue;
         /* store as flops to stay consistent with other metrics */
-        values[benchmark] = getValue(output, "MFlops/s:") * 1000 * 1000;
+        values[benchmark] = getValue(output, "MFlops/s:") * LikwidUnits::kMega;
     }
 
     std::vector<std::string> stream = {"l1", "l2", "l3", "mem"};
 
-    for (auto& variant : stream) {
+    for (auto &variant : stream)
+    {
         std::string benchmark = "load";
-        if (!benchmarkAvailable(available, benchmark)) continue;
-        int cacheSize = 0;
+        if (!benchmarkAvailable(available, benchmark))
+            continue;
+        uint64_t cacheSize = 0;
 
         if (variant == "l1")
             cacheSize = topology.l1CacheTotal;
@@ -174,13 +192,13 @@ std::map<std::string, double> benchmarkSystem(Topology::cpuTopology& topology) {
         else if (variant == "mem")
             /* To prevent measuring cache bandwidth workgroup size must be greater than sum of all caches per socket.
              * Using sum * 4 as recommended by stream */
-            cacheSize = topology.cacheTotal * 4;
+            cacheSize = topology.cacheTotal * 4ULL;
 
         if (Helper::getCommandOutput(generateBenchmarkCommand(benchmark, threads, cacheSize), output) != 0)
             continue;
         /* store as bytes/s to stay consistent with other metrics */
         std::string key = "bandwidth_" + variant;
-        values[key] = getValue(output, "MByte/s:") * 1024 * 1024;
+        values[key] = getValue(output, "MByte/s:") * LikwidUnits::kMega;
     }
 
     Helper::deleteFile(BENCHMARK_STATUS_FILE_PATH);
@@ -197,7 +215,8 @@ std::map<std::string, double> benchmarkSystem(Topology::cpuTopology& topology) {
  * @param argv arguments
  * @return int Exit status
  */
-int main(int argc, char* argv[]) {
+int main(int argc, char *argv[])
+{
     bool help = false;
     std::string confPath = "/etc/xbatd/xbatd.conf";
     uint jobId = 0;
@@ -206,7 +225,8 @@ int main(int argc, char* argv[]) {
     auto cli_jobId = (clipp::option("-j", "--job") & clipp::value("jobId", jobId)) % ("ID of current job (overwrites /run/xbatd/job for local testing)");
     auto cli = (cli_help, cli_conf, cli_jobId);
 
-    if (!clipp::parse(argc, argv, cli) || help) {
+    if (!clipp::parse(argc, argv, cli) || help)
+    {
         std::cout << "USAGE:\n"
                   << clipp::usage_lines(cli, argv[0]) << "\n\n\n"
                   << "PARAMETERS:\n\n"
@@ -224,13 +244,15 @@ int main(int argc, char* argv[]) {
     sigaction(SIGTERM, &sigIntHandler, NULL); /* for SIGTERM via systemctl stop */
 
     std::string configString;
-    if (Helper::readFileToString(confPath, configString) != 0) {
+    if (Helper::readFileToString(confPath, configString) != 0)
+    {
         std::cerr << "Failed to read configuration file" << std::endl;
         return EXIT_FAILURE;
     }
 
     config_map config;
-    try {
+    try
+    {
         std::istringstream isConfig(configString);
         boost::property_tree::ptree pt;
         boost::property_tree::ini_parser::read_ini(isConfig, pt);
@@ -247,8 +269,9 @@ int main(int argc, char* argv[]) {
             {"clickhouse_user", pt.get<std::string>("clickhouse.user")},
             {"clickhouse_password", pt.get<std::string>("clickhouse.password")},
             {"clickhouse_ssl", pt.get<bool>("clickhouse.ssl", true)}};
-
-    } catch (boost::property_tree::ptree_bad_path const&) {
+    }
+    catch (boost::property_tree::ptree_bad_path const &)
+    {
         std::cerr << "Invalid configuration at " << confPath << "\n"
                   << boost::current_exception_diagnostic_information();
         return EXIT_FAILURE;
@@ -257,9 +280,11 @@ int main(int argc, char* argv[]) {
     CLogging::initLogging(config);
 
     /* read jobId from JOB_INFO_PATH if not provided by cli */
-    if (jobId == 0) {
+    if (jobId == 0)
+    {
         std::string jobIdStr;
-        if (Helper::readFileToString(JOB_INFO_PATH, jobIdStr) != 0) {
+        if (Helper::readFileToString(JOB_INFO_PATH, jobIdStr) != 0)
+        {
             std::cerr << "Failed to read job ID from file" << std::endl;
             return EXIT_FAILURE;
         }
@@ -273,7 +298,8 @@ int main(int argc, char* argv[]) {
 
     /* use short hostname (if available) instead of FQDN as the latter is normally not known to slurm */
     std::string hostname;
-    if (Helper::getCommandOutput("hostname -s", hostname) != 0) {
+    if (Helper::getCommandOutput("hostname -s", hostname) != 0)
+    {
         logger.log(CLogging::error, "Failed to get hostname");
         return EXIT_FAILURE;
     }
@@ -311,12 +337,14 @@ int main(int argc, char* argv[]) {
     config["enableLikwid"] = jobConfig["enableLikwid"].get<bool>();
 
     Topology::cpuTopology topology;
-    if (Topology::getCpuTopology(topology) != 0) {
+    if (Topology::getCpuTopology(topology) != 0)
+    {
         curlClient.logout();
         return EXIT_FAILURE;
     }
 
-    if (jobConfig["benchmarkRequired"].get<bool>()) {
+    if (jobConfig["benchmarkRequired"].get<bool>())
+    {
         logger.log(CLogging::info, "Benchmarking system...");
 
         std::map<std::string, double> benchmarkValues = benchmarkSystem(topology);
@@ -324,16 +352,20 @@ int main(int argc, char* argv[]) {
         if (benchmarkValues.empty())
             logger.log(CLogging::error, "Failed to benchmark system");
 
-        for (auto& v : benchmarkValues) {
+        for (auto &v : benchmarkValues)
+        {
             systemInfo["benchmarks"][v.first] = v.second;
         }
+        if (!benchmarkValues.empty())
+            systemInfo["benchmarkVersion"] = LikwidUnits::kBenchmarkVersion;
         curlClient.registerNode(systeminfoHash, systemInfo);
         logger.log(CLogging::info, "Benchmarking completed - node successfully registered");
     }
 
     curlClient.logout();
 
-    if (!std::get<bool>(config["enableMonitoring"])) {
+    if (!std::get<bool>(config["enableMonitoring"]))
+    {
         logger.log(CLogging::info, "Monitoring is disabled for this job - returning");
         return EXIT_SUCCESS;
     }

@@ -1,6 +1,7 @@
 import { range } from "~/utils/misc";
 import { colors } from "~/utils/colors";
 import { ArrayUtils } from "~/utils/array";
+import { getBaseValues, GIGA } from "~/utils/measurementUnits";
 import { useGraphBase } from "~/components/graphs/useGraphBase";
 import type { Graph, Trace } from "~/types/graph";
 import type { StoreGraphReturnRoofline } from "~/store/graph";
@@ -23,9 +24,7 @@ export const useGraphRoofline = () => {
         let nodeBenchmarks: Record<string, number> = {};
         // convert to GLOPS and GBytes/s
         Object.entries(benchmarks[query.node]).forEach(([benchmark, value]) => {
-            nodeBenchmarks[benchmark] = benchmark.startsWith("bandwidth")
-                ? value / 1024 / 1024 / 1024
-                : value / 1000 / 1000 / 1000;
+            nodeBenchmarks[benchmark] = value / GIGA;
         });
 
         // // sort for consistent coloring
@@ -137,7 +136,7 @@ export const useGraphRoofline = () => {
                     (entry.metric == "Data Volume" && entry.name == "total")
                 )
                     measurements[entry.jobId][entry.name] =
-                        entry?.rawValues || entry.values;
+                        getBaseValues(entry);
             }
         }
 
@@ -181,11 +180,6 @@ export const useGraphRoofline = () => {
 
                 if (!avgFlops || !avgDataVolumes) continue;
 
-                // GFLOPS
-                avgFlops = avgFlops / 1000 / 1000 / 1000;
-                // GByte
-                avgDataVolumes = avgDataVolumes / 1024 / 1024 / 1024;
-
                 const operationIntensity = avgFlops / avgDataVolumes;
                 if (operationIntensity > maxOI) maxOI = operationIntensity;
 
@@ -201,7 +195,7 @@ export const useGraphRoofline = () => {
                 traces.push(
                     createTrace({
                         name: metricName,
-                        y: [avgFlops],
+                        y: [avgFlops / GIGA],
                         x: [operationIntensity],
                         mode: "markers",
                         uid: uid,

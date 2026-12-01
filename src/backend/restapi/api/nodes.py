@@ -1,4 +1,5 @@
 from flask import request
+from backend.node_benchmarks import LEGACY_BENCHMARK_VERSION, normalize_node_benchmarks
 from shared.mongodb import MongoDB
 from shared.date import get_current_timestamp, unix_ts_to_datetime_str
 
@@ -21,7 +22,10 @@ def get_all(node_hashes=[]):
     if result is None:
         return {}, 200
 
-    return {x["hash"]: x for x in result}, 200
+    return {
+        node["hash"]: normalize_node_benchmarks(node)
+        for node in result
+    }, 200
 
 
 def register(node_hash: str):
@@ -35,6 +39,8 @@ def register(node_hash: str):
 
     data["hash"] = node_hash
     data["lastUpdate"] = get_current_timestamp()
+    if "benchmarks" in data:
+        data.setdefault("benchmarkVersion", LEGACY_BENCHMARK_VERSION)
 
     node = db.getOne("nodes", {"hash": node_hash})
 

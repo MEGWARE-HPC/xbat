@@ -15,7 +15,7 @@ from shared.configuration import get_logger
 from shared.date import iso8601_to_datetime
 from shared.files import read_file_to_dict
 from shared.helpers import dict_get_key
-from shared.size import human_size, human_size_mem, human_size_mem_fixed, human_size_fixed
+from shared.size import byte_volume_factor, human_size, human_size_fixed, select_byte_unit
 from backend.restapi.valkey import Valkey
 
 clickhouse = cdb.ClickHouse()
@@ -38,7 +38,7 @@ LEVEL_MAPPING = {
     "job": 6
 }
 
-CONVERTABLE_UNITS = ["byte", "uops", "flops"]
+METRIC_UNIT_CACHE_VERSION = "metric-units-v2"
 
 
 def get_metric_tables():
@@ -203,9 +203,11 @@ def _create_query(jobId: int,
     if level != "job" and node:
         filters.append(f"node='{node}'")
     if capture_start:
-        filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
     if capture_end:
-        filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
 
     columns = [f"{value_calculation} as val", "ts"]
     groups = ["ts"]
@@ -286,9 +288,12 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         if level != "job" and node:
             parts.append(f"AND node='{node}'")
         if capture_start:
-            parts.append(f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+            )
         if capture_end:
-            parts.append(f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
         queries.append(" ".join(parts))
 
     all_levels = await clickhouse.execute_queries(queries)
@@ -460,40 +465,36 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
                 })
 
     # adjust unit and calculate statistics
-    per_second = unit.endswith("/s")
+    byte_factor = None
     conversion_unit = None
 
-    if any(map(unit.lower().__contains__, CONVERTABLE_UNITS)):
-        # calculate median of all non-zero values to establish a sensible unit for conversion
-        allValues = []
-        for res in traces:
-            allValues.extend(res["values"])
-
-        if len(allValues):
-            is_byte = "byte" in unit
-            non_zero_values = [v for v in allValues if v != 0]
-
-            if len(non_zero_values):
-                max_value = np.max(non_zero_values)
-
-                [_, u] = human_size_mem(max_value) if is_byte else human_size(
-                    max_value)
-
-                if is_byte:
-                    unit = f"{u}/s" if per_second else u
-                else:
-                    unit = f"{u.upper()}{unit.upper().replace('/S', '')}{'/s' if per_second else ''}"
-                conversion_unit = u
+    if "byte" in unit.lower():
+        largest = max((abs(v) for trace in traces for v in trace["values"]),
+                      default=0)
+        unit, byte_factor = select_byte_unit(largest,
+                                             system=metricMeta.get(
+                                                 "bytePrefix", "iec"),
+                                             per_second=unit.endswith("/s"))
+    elif any(u in unit.lower() for u in ("uops", "flops")):
+        largest = max((abs(v) for trace in traces for v in trace["values"]),
+                      default=0)
+        if largest >= 1:
+            _, conversion_unit = human_size(largest)
+            unit = f"{conversion_unit}{unit}"
 
     values_by_metric = {}
     # apply conversion and calculate statistics for each trace
     for entry in traces:
-        if conversion_unit:
+        if byte_factor is not None:
+            entry["rawValues"] = entry["values"]
+            if byte_factor != 1:
+                entry["values"] = [
+                    np.round(v / byte_factor, 2) for v in entry["values"]
+                ]
+        elif conversion_unit:
             entry["rawValues"] = entry["values"]
             entry["values"] = [
-                human_size_mem_fixed(v, conversion_unit) if "byte"
-                in entry["unit"] else human_size_fixed(v, conversion_unit)
-                for v in entry["values"]
+                human_size_fixed(v, conversion_unit) for v in entry["values"]
             ]
         entry["statistics"] = calculate_statistics(entry["values"])
         entry["unit"] = unit
@@ -533,7 +534,7 @@ async def get_measurements(jobId,
     :param level: aggregation level
     :param node: node
     """
-    valkey_key = get_request_uri()
+    valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
 
     if cache is not None:
@@ -868,9 +869,12 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
 
             time_filters = []
             if capture_start:
-                time_filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+                )
             if capture_end:
-                time_filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
             time_clause = (" AND " +
                            " AND ".join(time_filters)) if time_filters else ""
 
@@ -932,9 +936,10 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
                     available_min_level = min(
                         [LEVEL_MAPPING[x] for x in available_levels])
                     available[group][metricName] = {
-                        **metricInfo, "metrics":
-                        {k: v
-                         for k, v in metricInfo["metrics"].items()},
+                        **metricInfo, "metrics": {
+                            k: v
+                            for k, v in metricInfo["metrics"].items()
+                        },
                         "level_min":
                         dict_get_key(LEVEL_MAPPING, available_min_level)
                     }
@@ -1083,10 +1088,8 @@ async def get_roofline(jobIds=None):
         if isinstance(trace.get("rawValues"), list):
             return _pick_raw_values(trace)
         vals = _pick_raw_values(trace)
-        unit = (trace.get("unit") or "").strip().lower()
-        if unit in ("gb", "gbytes", "gbyte", "gib", "gibibyte"):
-            return [v * 1e9 for v in vals]
-        return vals
+        factor = byte_volume_factor(trace.get("unit") or "")
+        return [v * factor for v in vals] if factor is not None else []
 
     def _get_interval(*traces):
         for tr in traces:

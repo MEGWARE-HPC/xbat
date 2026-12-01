@@ -209,6 +209,7 @@
                 "likwid_l3_e_bw": "L3 evict bandwidth"
             },
             "unit": "bytes/s",
+            "bytePrefix": "si",
             "description": "L2/L3 cache bandwidth",
             "aggregation": "sum",
             "uri": "cache#bandwidth"
@@ -222,7 +223,8 @@
                 "likwid_l2d_e_vol": "L2D evict volume",
                 "likwid_l3_e_vol": "L3 evict volume"
             },
-            "unit": "byte",
+            "unit": "bytes", 
+            "bytePrefix": "si",
             "description": "L2/L3 cache data volume",
             "aggregation": "sum",
             "uri": "cache#data-volume"
@@ -299,6 +301,7 @@
                 "likwid_mem_e_bw": "evict"
             },
             "unit": "bytes/s",
+            "bytePrefix": "si",
             "description": "Data bandwidth from and to main memory",
             "aggregation": "sum",
             "uri": "memory#bandwidth"
@@ -311,7 +314,8 @@
                 "likwid_mem_w_vol": "write",
                 "likwid_mem_e_vol": "evict"
             },
-            "unit": "bytes",
+            "unit": "bytes", 
+            "bytePrefix": "si",
             "description": "Data transferred from and to main memory",
             "aggregation": "sum",
             "uri": "memory#data-volume"
@@ -348,6 +352,7 @@
                 "likwid_hbm_bw": "total bandwidth"
             },
             "unit": "bytes/s",
+            "bytePrefix": "si",
             "aggregation": "sum",
             "uri": "memory#hbm-bandwidth"
         },
@@ -357,7 +362,8 @@
                 "likwid_hbm_r_vol": "read",
                 "likwid_hbm_w_vol": "write"
             },
-            "unit": "bytes",
+            "unit": "bytes", 
+            "bytePrefix": "si",
             "aggregation": "sum",
             "uri": "memory#hbm-volume"
         },
@@ -368,6 +374,7 @@
                 "likwid_upi_t_bw": "sent"
             },
             "unit": "bytes/s",
+            "bytePrefix": "si",
             "description": "UPI (Ultra Path Interconnect) bandwidth",
             "aggregation": "sum",
             "uri": "memory#upi-bandwidth"
@@ -378,7 +385,8 @@
                 "likwid_upi_r_vol": "received",
                 "likwid_upi_t_vol": "sent"
             },
-            "unit": "bytes",
+            "unit": "bytes", 
+            "bytePrefix": "si",
             "description": "UPI (Ultra Path Interconnect) data volume",
             "aggregation": "sum"
         }

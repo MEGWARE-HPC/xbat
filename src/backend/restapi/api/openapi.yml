@@ -1411,6 +1411,9 @@ components:
           type: object
         system:
           type: object
+        benchmarkVersion:
+          type: integer
+          description: Format version of the stored node benchmark results
     NodeRegistered:
       description: Response when registering node
       properties:
@@ -1470,6 +1473,9 @@ components:
           type: string
         hash:
           type: string
+        benchmarkVersion:
+          type: integer
+          description: Node benchmark format version supported by the daemon
     JobRegistered:
       description: Response when registering job
       properties:

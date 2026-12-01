@@ -1,6 +1,7 @@
 import numpy as np
 from filelock import FileLock
 from flask import request, current_app as app
+from backend.node_benchmarks import LEGACY_BENCHMARK_VERSION, needs_node_benchmark
 from shared import httpErrors
 from shared.mongodb import MongoDB
 from shared.helpers import sanitize_mongo
@@ -201,6 +202,7 @@ def register(jobId):
     data = request.get_json()
     node_hash = data["hash"]
     hostname = data["hostname"]
+    benchmark_version = data.get("benchmarkVersion", LEGACY_BENCHMARK_VERSION)
 
     with register_lock:
         job = db.getOne("jobs", {"jobId": jobId})
@@ -281,22 +283,12 @@ def register(jobId):
             # if no benchmarks are present
 
             # determine whether required benchmarks are present: require bandwidth_mem, peakflops, peakflops_sp entry
-            benchmarks = node.get("benchmarks") or {}
-            # check presence of memory bandwidth benchmark
-            has_bandwidth = "bandwidth_mem" in benchmarks
-            # check presence of peakflops_dp and peakflops_sp
-            has_peakflops_dp = ("peakflops" in benchmarks
-                                and benchmarks.get("peakflops") is not None)
-            has_peakflops_sp = ("peakflops_sp" in benchmarks
-                                and benchmarks.get("peakflops_sp") is not None)
-            # required benchmark completeness
-            has_required_benchmarks = has_bandwidth and has_peakflops_dp and has_peakflops_sp
-            # check if benchmarking window expired
             benchmarking_window_expired = not (
                 "lastUpdate" in node) or get_current_timestamp(
                 ) - node["lastUpdate"] > BENCHMARKING_WINDOW
 
-            if not has_required_benchmarks and benchmarking_window_expired:
+            if benchmarking_window_expired and needs_node_benchmark(
+                    node, benchmark_version):
                 hash_missing = True
                 db.updateOne("nodes", {"hash": node_hash},
                              {"$set": {
