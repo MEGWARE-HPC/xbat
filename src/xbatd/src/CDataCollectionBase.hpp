@@ -23,8 +23,9 @@
 #define SLEEPINTERVALSECONDS 1
 #define SLEEPINTERVALMILLISECONDS 1000 * SLEEPINTERVALSECONDS
 
-class CDataCollectionBase {
-   public:
+class CDataCollectionBase
+{
+public:
     CDataCollectionBase();
     virtual ~CDataCollectionBase();
     void startMeasurement();
@@ -34,7 +35,7 @@ class CDataCollectionBase {
     time_t getInterval();
     time_t getLastHeartbeat();
 
-   protected:
+protected:
     virtual int measure();
     void sleepUntilIntervalEnd();
     void synchronizeMeasurement();
@@ -48,7 +49,7 @@ class CDataCollectionBase {
     CLogging logger;
 
     std::string moduleName;
-    CQueue* dataQueue;
+    CQueue *dataQueue;
     int64_t interval;                                                 /**< Interval duration in milliseconds */
     std::chrono::time_point<std::chrono::system_clock> intervalStart; /**< Starting time_point of current interval */
     std::chrono::time_point<std::chrono::system_clock> intervalEnd;   /**< Ending time_point of current interval */
@@ -60,14 +61,15 @@ class CDataCollectionBase {
     std::atomic_bool terminate;                                       /**< Unix timestamp of last heartbeat */
     std::stringstream output;                                         /**< Holds measurement data*/
 
-    struct metricMeta {
+    struct metricMeta
+    {
         std::string label;
-        int scale = 1;
+        double scale = 1.0;
         std::string level = "";
     };
 
-   private:
-    void createThreadAndMeasure(void*);
+private:
+    void createThreadAndMeasure(void *);
     std::thread measurementThread; /**< std::thread Handle for measurement thread*/
 };
 

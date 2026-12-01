@@ -45,6 +45,7 @@ export const useGraph = () => {
         const unitInfoList: {
             baseUnit: string;
             unitIndex: number;
+            prefixBase: number;
             jobId: number;
             prefix: string;
         }[] = [];
@@ -68,9 +69,11 @@ export const useGraph = () => {
             const unit = measurements.traces[0]?.unit ?? "";
 
             const parsed = parseGeneralUnit(unit);
+
             unitInfoList.push({
                 baseUnit: parsed.base,
                 unitIndex: parsed.index,
+                prefixBase: measurements.traces[0]?.prefixBase ?? 1000,
                 jobId,
                 prefix
             });
@@ -108,11 +111,12 @@ export const useGraph = () => {
             traceCount: 0
         };
 
-        for (const { jobId, prefix } of unitInfoList) {
+        for (const { jobId, prefix, prefixBase } of unitInfoList) {
             const result = assembleGraph({
                 storeGraph,
                 jobId,
                 prefix,
+                prefixBase,
                 traceCount: all.traceCount,
                 unifiedBaseUnit,
                 unifiedUnitIndex
@@ -179,6 +183,7 @@ export const useGraph = () => {
         storeGraph,
         jobId,
         prefix = "",
+        prefixBase,
         traceCount = 0,
         unifiedBaseUnit,
         unifiedUnitIndex
@@ -186,6 +191,7 @@ export const useGraph = () => {
         storeGraph: StoreGraphReturnDefault;
         jobId: number;
         prefix?: string;
+        prefixBase: number;
         traceCount?: number;
         unifiedBaseUnit: string;
         unifiedUnitIndex: number;
@@ -253,7 +259,7 @@ export const useGraph = () => {
             const metricRawName = metric.rawName;
 
             const conversionFactor = Math.pow(
-                1000,
+                prefixBase,
                 parsedUnit.index - unifiedUnitIndex
             );
             const values = metric.values.map((v) => v * conversionFactor);

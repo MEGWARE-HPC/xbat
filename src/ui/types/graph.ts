@@ -77,6 +77,7 @@ export interface Trace {
     interval: number;
     unit: string;
     rawUnit: string;
+    prefixBase?: number;
     stacked: boolean;
     table: string;
     variant: string;

@@ -21,11 +21,12 @@ export const useGraphRoofline = () => {
             return { traces: [], dataCount: 0 };
 
         let nodeBenchmarks: Record<string, number> = {};
-        // convert to GLOPS and GBytes/s
+
+        const GIGA = 1e9;
+
+        // Convert FLOPS/s to GFLOPS/s and bytes/s to GB/s.
         Object.entries(benchmarks[query.node]).forEach(([benchmark, value]) => {
-            nodeBenchmarks[benchmark] = benchmark.startsWith("bandwidth")
-                ? value / 1024 / 1024 / 1024
-                : value / 1000 / 1000 / 1000;
+            nodeBenchmarks[benchmark] = value / GIGA;
         });
 
         // // sort for consistent coloring
@@ -182,9 +183,9 @@ export const useGraphRoofline = () => {
                 if (!avgFlops || !avgDataVolumes) continue;
 
                 // GFLOPS
-                avgFlops = avgFlops / 1000 / 1000 / 1000;
+                avgFlops = avgFlops / GIGA;
                 // GByte
-                avgDataVolumes = avgDataVolumes / 1024 / 1024 / 1024;
+                avgDataVolumes = avgDataVolumes / GIGA;
 
                 const operationIntensity = avgFlops / avgDataVolumes;
                 if (operationIntensity > maxOI) maxOI = operationIntensity;

@@ -203,9 +203,11 @@ def _create_query(jobId: int,
     if level != "job" and node:
         filters.append(f"node='{node}'")
     if capture_start:
-        filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
     if capture_end:
-        filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
 
     columns = [f"{value_calculation} as val", "ts"]
     groups = ["ts"]
@@ -286,9 +288,12 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         if level != "job" and node:
             parts.append(f"AND node='{node}'")
         if capture_start:
-            parts.append(f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+            )
         if capture_end:
-            parts.append(f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
         queries.append(" ".join(parts))
 
     all_levels = await clickhouse.execute_queries(queries)
@@ -325,6 +330,12 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
     all_records = await clickhouse.execute_queries(queries)
 
     unit = metricMeta["unit"] if "unit" in metricMeta else ""
+
+    # Determine the prefix base for unit conversion.
+    # Byte-based metrics default to binary prefixes (1024),
+    # while other convertible metrics use decimal prefixes (1000)
+    prefix_base = metricMeta.get("prefix_base",
+                                 1024 if "byte" in unit.lower() else 1000)
 
     variant_name = job["configuration"]["jobscript"]["variantName"] if not (
         "cli" in job) or not job["cli"] else None
@@ -385,6 +396,7 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
             "interval": interval,
             "unit": unit,
             "rawUnit": unit,
+            "prefixBase": prefix_base,
             "stacked": False,
             "table": metric_table,
             "variant": variant_name,
@@ -476,8 +488,8 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
             if len(non_zero_values):
                 max_value = np.max(non_zero_values)
 
-                [_, u] = human_size_mem(max_value) if is_byte else human_size(
-                    max_value)
+                [_, u] = (human_size_mem(max_value, base=prefix_base) if
+                          is_byte else human_size(max_value, base=prefix_base))
 
                 if is_byte:
                     unit = f"{u}/s" if per_second else u
@@ -491,8 +503,9 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         if conversion_unit:
             entry["rawValues"] = entry["values"]
             entry["values"] = [
-                human_size_mem_fixed(v, conversion_unit) if "byte"
-                in entry["unit"] else human_size_fixed(v, conversion_unit)
+                human_size_mem_fixed(v, conversion_unit, base=prefix_base)
+                if "byte" in entry["unit"] else human_size_fixed(
+                    v, conversion_unit, base=prefix_base)
                 for v in entry["values"]
             ]
         entry["statistics"] = calculate_statistics(entry["values"])
@@ -868,9 +881,12 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
 
             time_filters = []
             if capture_start:
-                time_filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+                )
             if capture_end:
-                time_filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
             time_clause = (" AND " +
                            " AND ".join(time_filters)) if time_filters else ""
 
@@ -932,9 +948,10 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
                     available_min_level = min(
                         [LEVEL_MAPPING[x] for x in available_levels])
                     available[group][metricName] = {
-                        **metricInfo, "metrics":
-                        {k: v
-                         for k, v in metricInfo["metrics"].items()},
+                        **metricInfo, "metrics": {
+                            k: v
+                            for k, v in metricInfo["metrics"].items()
+                        },
                         "level_min":
                         dict_get_key(LEVEL_MAPPING, available_min_level)
                     }

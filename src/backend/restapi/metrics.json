@@ -209,6 +209,7 @@
                 "likwid_l3_e_bw": "L3 evict bandwidth"
             },
             "unit": "bytes/s",
+            "prefix_base": 1000,
             "description": "L2/L3 cache bandwidth",
             "aggregation": "sum",
             "uri": "cache#bandwidth"
@@ -223,6 +224,7 @@
                 "likwid_l3_e_vol": "L3 evict volume"
             },
             "unit": "byte",
+            "prefix_base": 1000,
             "description": "L2/L3 cache data volume",
             "aggregation": "sum",
             "uri": "cache#data-volume"
@@ -299,6 +301,7 @@
                 "likwid_mem_e_bw": "evict"
             },
             "unit": "bytes/s",
+            "prefix_base": 1000,
             "description": "Data bandwidth from and to main memory",
             "aggregation": "sum",
             "uri": "memory#bandwidth"
@@ -312,6 +315,7 @@
                 "likwid_mem_e_vol": "evict"
             },
             "unit": "bytes",
+            "prefix_base": 1000,
             "description": "Data transferred from and to main memory",
             "aggregation": "sum",
             "uri": "memory#data-volume"
@@ -348,6 +352,7 @@
                 "likwid_hbm_bw": "total bandwidth"
             },
             "unit": "bytes/s",
+            "prefix_base": 1000,
             "aggregation": "sum",
             "uri": "memory#hbm-bandwidth"
         },
@@ -358,6 +363,7 @@
                 "likwid_hbm_w_vol": "write"
             },
             "unit": "bytes",
+            "prefix_base": 1000,
             "aggregation": "sum",
             "uri": "memory#hbm-volume"
         },
@@ -368,6 +374,7 @@
                 "likwid_upi_t_bw": "sent"
             },
             "unit": "bytes/s",
+            "prefix_base": 1000,
             "description": "UPI (Ultra Path Interconnect) bandwidth",
             "aggregation": "sum",
             "uri": "memory#upi-bandwidth"
@@ -379,6 +386,7 @@
                 "likwid_upi_t_vol": "sent"
             },
             "unit": "bytes",
+            "prefix_base": 1000,
             "description": "UPI (Ultra Path Interconnect) data volume",
             "aggregation": "sum"
         }
