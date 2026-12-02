@@ -72,6 +72,7 @@ def get_all(runNrs=None, jobIds=None, short=False):
             "configuration.jobscript.variantName": True,
             "nodes": True,
             "jobInfo.jobState": True,
+            "processingFinalized": True,
             "variables": True,
         })
 
@@ -150,29 +151,48 @@ def patch(jobId):
 
 
 def get_output(jobId):
-    """
-    Retrieves job output for specific jobId.
-    
-    :param jobId: job id
-    is returned along with a status code of 200. If the output is
-    :return: output with meta data
-    """
-    result = db.getOne("outputs", {"jobId": int(jobId)}, {"_id": False})
-
+    """Return output for the current execution attempt, including legacy jobs."""
+    jobId = int(jobId)
+    empty = {
+        "jobId": jobId,
+        "standardOutput": None,
+        "standardError": None,
+        "lastUpdate": None
+    }
+    result = db.getOne("outputs", {"jobId": jobId}, {"_id": False})
     if result is None:
-        return {
-            "jobId": int(jobId),
-            "standardOutput": None,
-            "standardError": None,
-            "lastUpdate": None
-        }, 200
+        return empty, 200
 
-    # convert old outputs to new format
-    if "output" in result:
-        result["standardOutput"] = result["output"]
-        result["standardError"] = None
-        del result["output"]
+    job = db.getOne("jobs", {"jobId": jobId}, {
+        "runNr": True,
+        "processingIdentity": True
+    })
+    identity = (job or {}).get("processingIdentity") or {}
+    attempt = result.pop("outputAttempt", None)
+    if job is not None and result.get("runNr") not in (None, job.get("runNr")):
+        return empty, 200
+    if identity:
+        current = {
+            "submitTime": identity.get("submitTime"),
+            "restartCount": identity.get("restartCount")
+        }
+        requeued = (identity.get("firstSubmitTime")
+                    != identity.get("submitTime")
+                    or (identity.get("restartCount") or 0) > 0)
+        same_attempt = (attempt == current or
+                        (isinstance(attempt, dict)
+                         and attempt.get("submitTime") == current["submitTime"]
+                         and attempt.get("restartCount") in (None, 0)
+                         and current["restartCount"] in (None, 0)))
+        if ((attempt is not None and not same_attempt)
+                or (attempt is None and requeued)):
+            return empty, 200
 
+    # New-format fields win even when explicitly null. Preserve legacy stdout
+    # when only stderr was collected by the new processing implementation.
+    legacy = result.pop("output", None)
+    result.setdefault("standardOutput", legacy)
+    result.setdefault("standardError", None)
     return result, 200
 
 
