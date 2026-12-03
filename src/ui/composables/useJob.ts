@@ -18,13 +18,15 @@ export const useJob = (job: Ref<Job>, benchmark: Ref<Benchmark>) => {
     });
 
     const jobState = computed((): { value: string; color: string } => {
-        return getJobState(rawStates.value);
+        return getJobState(rawStates.value, job.value?.processingFinalized);
     });
 
     const jobRunning = computed(() => {
         return (
-            rawStates.value.includes("PENDING") ||
-            rawStates.value.includes("RUNNING")
+            jobState.value.value === "pending" ||
+            jobState.value.value === "running" ||
+            (jobState.value.value === "unknown" &&
+                ["pending", "running"].includes(benchmark.value?.state))
         );
     });
 
