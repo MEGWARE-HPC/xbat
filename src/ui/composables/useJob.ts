@@ -23,8 +23,8 @@ export const useJob = (job: Ref<Job>, benchmark: Ref<Benchmark>) => {
 
     const jobRunning = computed(() => {
         return (
-            rawStates.value.includes("PENDING") ||
-            rawStates.value.includes("RUNNING")
+            jobState.value.value === "pending" ||
+            jobState.value.value === "running"
         );
     });
 

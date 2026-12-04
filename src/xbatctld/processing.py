@@ -1,302 +1,419 @@
 import logging
-import time
-import traceback
-from bson.objectid import ObjectId
 
-from shared import exc
+from pathlib import Path
+
 from shared.mongodb import MongoDB
-from xbatctld.slurm import SlurmConnector
+from shared.files import parse_to_json
+from shared.date import seconds_to_time, get_current_datetime, unix_ts_to_datetime
 from xbatctld.paths import get_xbat_directories, HOME_MOUNT_PREFIX
-from shared.helpers import strip_first_slash
-from shared.files import read_file_to_str, parse_to_json
-from shared.date import seconds_to_time, iso8601_to_datetime, get_current_datetime, unix_ts_to_datetime
-
-JOB_STATE_INTERVAL = 30  # should not be smaller than slurm REFRESH_TIMER otherwise WATCH_MIN_ITERATIONS mechanism must be adjusted
-WATCH_MIN_ITERATIONS = 3
+from xbatctld.job_states import get_benchmark_state, parse_job_time
 
 logger = logging.getLogger("xbatctld")
 db = MongoDB()
 
-slurm = SlurmConnector()
 
-STATES = {
-    "COMPLETED": {
-        "value": 0,
-        "label": "done"
-    },
-    "DEADLINE": {
-        "value": 1,
-        "label": "deadline"
-    },
-    "TIMEOUT": {
-        "value": 2,
-        "label": "timeout"
-    },
-    "CANCELLED": {
-        "value": 3,
-        "label": "cancelled"
-    },
-    "FAILED": {
-        "value": 4,
-        "label": "failed"
-    },
-}
-
-
-def _process_job(jobId, directories, job_info):
+def _get_directories(benchmark):
     """
-    Processes and saves available job data.
-    
-    :param jobId: Job ID
-    :param directories: xbat directories (if not CLI benchmark)
-    :param job_info: Slurm job information
+    Resolve the XBAT directories for a non-CLI benchmark.
+
+    Missing user directories must not prevent scheduler state
+    reconciliation.
     """
 
-    job = db.getOne("jobs", {"jobId": jobId})
+    if benchmark.get("cli"):
+        return None
 
-    if job is None:
-        logger.error("Could not update job %d - not found in database", jobId)
+    user = db.getOne("users", {"user_name": benchmark.get("issuer")})
+
+    home = (user.get("homedirectory") if user else None)
+
+    if not isinstance(home, str) or not home:
+        logger.warning("Could not resolve home directory for benchmark #%d",
+                       benchmark["runNr"])
+        return None
+
+    home = Path(home)
+
+    if not home.is_absolute():
+        logger.warning("Invalid home directory for benchmark #%d",
+                       benchmark["runNr"])
+        return None
+
+    return get_xbat_directories(home)
+
+
+def _external_path(value):
+    """
+    Resolve a host path inside the mounted external directory.
+    """
+
+    if not isinstance(value, str) or not value:
+        return None
+
+    if not Path(value).is_absolute():
+        return None
+
+    try:
+        root = HOME_MOUNT_PREFIX.resolve()
+
+        path = (root / value.lstrip("/")).resolve()
+
+        if not path.is_relative_to(root):
+            return None
+
+        return path
+
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _read_optional_file(path):
+    """
+    Read an optional output or jobscript file.
+
+    None means that the file could not be read.
+    An empty string represents a successfully read empty file.
+    """
+
+    if path is None:
+        return None
+
+    try:
+        if not path.is_file():
+            return None
+
+        return path.read_text(errors="replace")
+
+    except (OSError, UnicodeError):
+        logger.debug("Could not read optional file %s", path, exc_info=True)
+
+        return None
+
+
+def _merge_job_info(previous_info, current_info):
+    """
+    Merge available job information without discarding previously
+    collected metadata when accounting returns only a subset.
+    """
+
+    merged = dict(previous_info or {})
+
+    for key, value in current_info.items():
+        # Internal reconciliation metadata must not become part
+        # of the public jobInfo object.
+        if key.startswith("_"):
+            continue
+
+        if value is not None and value != "":
+            merged[key] = value
+
+    return merged
+
+
+def _update_gui_timestamps(updates, directories, job_id):
+    """
+    Read runtime and capture timestamps from the XBAT time log.
+    """
+
+    if directories is None:
         return
 
-    # update job timestamps
-    if directories is not None:
-        time_log_path = directories["internal"]["logs"] / "{}.time.log".format(
-            jobId)
+    time_log_path = (directories["internal"]["logs"] / f"{job_id}.time.log")
 
-        if time_log_path.is_file():
-            time = parse_to_json(time_log_path)
-            runtime_seconds = time["end"] - time[
-                "start"] if "start" in time and "end" in time else 0
-
-            capture_start = time[
-                "captureStart"] if "captureStart" in time else 0
-            capture_end = time["captureEnd"] if "captureEnd" in time else 0
-
-            capturetime_s = max(capture_end - capture_start, 0)
-
-            job = {
-                **job,
-                **{
-                    "runtime":
-                    seconds_to_time(runtime_seconds),
-                    "runtimeSeconds":
-                    runtime_seconds,
-                    "capturetime":
-                    seconds_to_time(capturetime_s),
-                    "capturetimeSeconds":
-                    capturetime_s,
-                    "captureStart":
-                    unix_ts_to_datetime(capture_start) if capture_start > 0 else None,
-                    "captureEnd":
-                    unix_ts_to_datetime(capture_end) if capture_end > 0 else None,
-                }
-            }
-    else:
-        start_time = job_info["startTime"] if "startTime" in job_info else None
-        end_time = job_info["endTime"] if "endTime" in job_info else None
-        if start_time is not None:
-            start_time = iso8601_to_datetime(start_time)
-        if end_time is not None:
-            end_time = iso8601_to_datetime(end_time)
-
-        if start_time is not None and end_time is not None:
-            runtime_seconds = (end_time - start_time).total_seconds()
-            job["runtime"] = seconds_to_time(runtime_seconds)
-            job["runtimeSeconds"] = runtime_seconds
-
-        job["startTime"] = start_time
-        job["endTime"] = end_time
-
-    # update jobInfo every time as data may change
-    if bool(job_info):
-        job["jobInfo"] = job_info
-
-    # try to retrieve job script for CLI jobs
-    if not job["userJobscriptFile"]:
-        jobscript_path = HOME_MOUNT_PREFIX / strip_first_slash(
-            job_info["command"]) if "command" in job_info else None
-        if jobscript_path is not None and jobscript_path.is_file():
-            job["userJobscriptFile"] = read_file_to_str(jobscript_path)
-
-    db.replaceOne("jobs", {"_id": ObjectId(job["_id"])}, job)
-
-    # update output if available
-    # currently stdout and stderr point to the same file for non-CLI jobs -> provide only as stdout
-    slurm_stdout = None
-    slurm_stderr = None
-    if directories is not None:
-        output_path = directories["internal"]["outputs"] / "{}.out".format(
-            jobId)
-
-        if not output_path.is_file():
+    try:
+        if not time_log_path.is_file():
             return
 
-        slurm_stdout = read_file_to_str(output_path)
-    else:
-        # read Slurm output location from job_info for CLI jobs in the hope that we have access the directory from within the container
-        if "standardOutput" in job_info:
-            # strip leading slash as concatenation of an absolute path will ignore all previous parts
-            slurm_stdout_path = HOME_MOUNT_PREFIX / strip_first_slash(
-                job_info["standardOutput"])
-            if slurm_stdout_path.is_file():
-                slurm_stdout = read_file_to_str(slurm_stdout_path)
+        timestamps = parse_to_json(time_log_path)
 
-        if "standardError" in job_info:
-            # stderr is only saved if it differs from stdout
-            if not ("standardOutput" in job_info) or (
-                    "standardOutput" in job_info and
-                    job_info["standardOutput"] != job_info["standardError"]):
-                slurm_stderr_path = HOME_MOUNT_PREFIX / strip_first_slash(
-                    job_info["standardError"])
-                if slurm_stderr_path.is_file():
-                    slurm_stderr = read_file_to_str(slurm_stderr_path)
+        start = timestamps.get("start")
+        end = timestamps.get("end")
 
-    db.replaceOne("outputs", {"jobId": jobId}, {
+        if (isinstance(start, (int, float)) and isinstance(end, (int, float))
+                and end >= start):
+            runtime = end - start
+
+            updates["runtime"] = seconds_to_time(runtime)
+
+            updates["runtimeSeconds"] = runtime
+
+        capture_start = timestamps.get("captureStart")
+
+        capture_end = timestamps.get("captureEnd")
+
+        if (isinstance(capture_start, (int, float)) and capture_start > 0):
+            updates["captureStart"] = (unix_ts_to_datetime(capture_start))
+
+        if (isinstance(capture_end, (int, float)) and capture_end > 0):
+            updates["captureEnd"] = (unix_ts_to_datetime(capture_end))
+
+        if (isinstance(capture_start,
+                       (int, float)) and isinstance(capture_end, (int, float))
+                and capture_start > 0 and capture_end >= capture_start):
+            capturetime = capture_end - capture_start
+
+            updates["capturetime"] = (seconds_to_time(capturetime))
+
+            updates["capturetimeSeconds"] = (capturetime)
+
+    except (OSError, ValueError, TypeError, OverflowError):
+        logger.warning("Could not process time log for job %d",
+                       job_id,
+                       exc_info=True)
+
+
+def _update_cli_timestamps(updates, job_info, finalized):
+    """
+    Update CLI timestamps using confirmed Slurm information.
+
+    For active jobs, Slurm endTime may represent the expected
+    end of the allocation rather than its actual termination.
+    """
+
+    start_time = parse_job_time(job_info.get("startTime"))
+
+    if start_time is not None:
+        updates["startTime"] = start_time
+
+    if not finalized:
+        return
+
+    end_time = parse_job_time(job_info.get("endTime"))
+
+    if end_time is not None:
+        updates["endTime"] = end_time
+
+    if (start_time is not None and end_time is not None
+            and end_time >= start_time):
+        runtime = (end_time - start_time).total_seconds()
+
+        updates["runtime"] = seconds_to_time(runtime)
+
+        updates["runtimeSeconds"] = runtime
+
+
+def _update_output(job, directories, job_info, cli):
+    """
+    Persist available output without replacing previously
+    collected output with missing data.
+    """
+
+    job_id = job["jobId"]
+
+    updates = {}
+
+    if cli:
+        stdout_path = job_info.get("standardOutput")
+
+        stderr_path = job_info.get("standardError")
+
+        stdout = _read_optional_file(_external_path(stdout_path))
+
+        if stdout is not None:
+            updates["standardOutput"] = stdout
+
+        # Avoid storing the same file twice.
+        if stderr_path and stderr_path != stdout_path:
+            stderr = _read_optional_file(_external_path(stderr_path))
+
+            if stderr is not None:
+                updates["standardError"] = stderr
+
+    elif directories is not None:
+        output_path = (directories["internal"]["outputs"] / f"{job_id}.out")
+
+        stdout = _read_optional_file(output_path)
+
+        if stdout is not None:
+            updates["standardOutput"] = stdout
+
+    if not updates:
+        return
+
+    updates["lastUpdate"] = get_current_datetime()
+
+    db.updateOne("outputs", {
+        "jobId": job_id,
         "runNr": job["runNr"],
-        "jobId": jobId,
-        "standardOutput": slurm_stdout,
-        "standardError": slurm_stderr,
-        "lastUpdate": get_current_datetime()
-    },
-                  upsert=True)
+    }, {"$set": updates},
+                 upsert=True)
 
 
-def process(runNr):
+def _process_job(job, directories, job_info, cli, finalized):
     """
-    Continuously checks and updates all jobs of the provided runNr until all jobs are completed.
-    
-    :param runNr: runNr of the benchmark to process
+    Process a single validated job observation.
     """
-    logger.debug("Processing benchmark #%d", runNr)
-    try:
-        benchmark = db.getOne("benchmarks", {"runNr": runNr})
 
-        if benchmark is None: raise exc.ProcessingError()
+    merged_info = _merge_job_info(job.get("jobInfo"), job_info)
 
-        directories = None
+    updates = {
+        "jobInfo": merged_info,
+        "processingFinalized": finalized,
+    }
 
-        if not benchmark["cli"]:
-            # get user and home directory
-            user = db.getOne("users", {"user_name": benchmark["issuer"]})
+    if cli:
+        _update_cli_timestamps(updates, merged_info, finalized)
 
-            if user is None:
-                raise exc.ProcessingError()
+        # If a previously terminal job becomes active again,
+        # invalidate the previously stored completion information.
+        if (job.get("processingFinalized") and not finalized):
+            updates.update({
+                "endTime": None,
+                "runtime": None,
+                "runtimeSeconds": None,
+            })
 
-            if not "homedirectory" in user or not user[
-                    "homedirectory"] or not ("home" in user["homedirectory"]):
-                logger.error(
-                    "Retrieving results failed - invalid home-directory for user '%s'",
-                    benchmark["issuer"])
-                raise exc.ProcessingError()
+            merged_info["endTime"] = (job_info.get("endTime"))
 
-            directories = get_xbat_directories(user["homedirectory"])
+        if not job.get("userJobscriptFile"):
+            command_path = _external_path(merged_info.get("command"))
 
-        job_infos = {}
-        remaining_jobs = benchmark["jobIds"][:]
-        iteration = 0
-        # update issuer and name once for first job for CLI benchmarks
-        # as CLI benchmarks can only have a single job at the moment use job name as benchmark name
-        initial_update_required = True if benchmark["cli"] else False
+            script = _read_optional_file(command_path)
 
-        # even after force_refresh new jobs might not be immediately present in squeue --json output
-        # therefore each job must at least be checked WATCH_MIN_ITERATIONS times
-        # to prevent false positives in detecting that a job completed/failed
-        while len(remaining_jobs):
-            active_jobs = list(slurm.get_active_jobs().keys())
+            if script is not None:
+                updates["userJobscriptFile"] = script
 
-            current_job_info = slurm.get_jobs()
+    else:
+        _update_gui_timestamps(updates, directories, job["jobId"])
 
-            for jobId in remaining_jobs[:]:  # copy list to allow removal of elements while iterating over it
+    # Optional files are processed before setting the finalization
+    # marker. Missing files must not prevent state reconciliation.
+    _update_output(job, directories, merged_info, cli)
 
-                # save copy of job info for later as it may already be gone from slurm while we
-                # are still waiting for all jobs to finish
-                if jobId in current_job_info:
-                    job_infos[jobId] = current_job_info[jobId]
+    # Only update fields owned by the processing mechanism.
+    # Do not overwrite nodes or other concurrently updated fields.
+    updated_job = db.updateOne("jobs", {
+        "_id": job["_id"],
+        "runNr": job["runNr"],
+        "jobId": job["jobId"],
+    }, {"$set": updates})
 
-                    if initial_update_required:
-                        db.updateOne("benchmarks", {"runNr": runNr}, {
-                            "$set": {
-                                "issuer": job_infos[jobId]["userName"],
-                                "name": job_infos[jobId]["name"]
-                            }
-                        })
-                        initial_update_required = False
+    return updated_job is not None
 
-                _process_job(
-                    jobId, directories, current_job_info[jobId]
-                    if jobId in current_job_info else {})
 
-                if not (jobId
-                        in active_jobs) and iteration >= WATCH_MIN_ITERATIONS:
-                    remaining_jobs.remove(jobId)
+def _update_cli_metadata(benchmark, job_info):
+    """
+    Set the issuer and name of a CLI benchmark when first available.
 
-            time.sleep(JOB_STATE_INTERVAL)
-            iteration += 1
+    Do not overwrite a benchmark name that the user has changed.
+    """
 
-        # once again update all jobs to ensure that all data is up-to-date
-        # as very short jobs may slip through
-        for jobId in benchmark["jobIds"]:
-            slurm.update_job_scontrol(jobId)
+    run_nr = benchmark["runNr"]
 
-        # and reprocess to persist the updated data
-        current_job_info = slurm.get_jobs()
-        for jobId in benchmark["jobIds"]:
-            if jobId in current_job_info:
-                job_infos[jobId] = current_job_info[jobId]
-                _process_job(jobId, directories, current_job_info[jobId])
+    for field, value in (
+        ("issuer", job_info.get("userName")),
+        ("name", job_info.get("name")),
+    ):
+        if not value:
+            continue
 
-        state = "COMPLETED"
-        for jobId in benchmark["jobIds"]:
-            job_info = job_infos[jobId] if jobId in job_infos else {}
-            # state of benchmark is most-critical job state
-            if "jobState" in job_info:
-                job_states = job_info["jobState"]
-                # job state is a list as multiple states may apply to a job
-                for job_state in job_states:
-                    if job_state in STATES and STATES[job_state][
-                            "value"] > STATES[state]["value"]:
-                        state = job_state
+        if benchmark.get(field):
+            continue
 
-        benchmark_update = {
-            "endTime": get_current_datetime(),
-            "state": STATES[state]["label"] if state in STATES else "failed"
-        }
+        db.updateOne("benchmarks", {
+            "runNr": run_nr,
+            "state": "running",
+            field: {
+                "$in": [None, ""]
+            }
+        }, {"$set": {
+            field: value
+        }})
 
-        # cli benchmarks are missing submission and end time
-        # FYI can't set start_time at job registration as submit_time may differ from start_time
-        if benchmark["cli"] and len(job_infos.keys()):
-            # disclaimer: at the moment CLI benchmarks can only have a single job attached to them
-            all_job_infos = job_infos.values()
 
-            # submitTime of all jobs should be identical but this approach helps when a job is missing submitTime
-            all_submit_times = [
-                v["submitTime"] for v in all_job_infos if "submitTime" in v
-            ]
-            benchmark_update["startTime"] = iso8601_to_datetime(
-                min(all_submit_times)) if len(all_submit_times) else None
+def process(benchmark, jobs, observations):
+    """
+    Process one reconciliation cycle for a benchmark.
 
-            all_end_times = [
-                v["endTime"] for v in all_job_infos if "endTime" in v
-            ]
-            benchmark_update["endTime"] = iso8601_to_datetime(
-                max(all_end_times)) if len(all_end_times) else None
+    A benchmark is finalized only when every registered job has
+    a confirmed terminal state.
+    """
 
-        db.updateOne("benchmarks", {"runNr": runNr},
-                     {"$set": benchmark_update})
+    run_nr = benchmark["runNr"]
 
-        logger.debug("Inserted data for benchmark #%d into database", runNr)
+    job_ids = benchmark.get("jobIds") or []
 
-    except Exception as e:
-        logger.error("Processing of benchmark #%d failed\n%s\n%s", runNr, e,
-                     traceback.print_exc())
+    cli = bool(benchmark.get("cli"))
 
-        error_msg = str(e)
-        if isinstance(e, exc.ProcessingError) and len(
-                exc.ProcessingError.args):
-            error_msg = exc.ProcessingError.args[0]
+    if not job_ids:
+        return
 
-        db.updateOne("benchmarks", {"runNr": runNr},
-                     {"$set": {
-                         "failureReason": error_msg,
-                         "state": "failed"
-                     }})
+    directories = _get_directories(benchmark)
+
+    final_job_infos = []
+
+    all_confirmed = all(job_id in observations and observations[job_id][1]
+                        for job_id in job_ids)
+
+    for job_id in job_ids:
+        observation = observations.get(job_id)
+
+        if observation is None:
+            continue
+
+        job_info, finalized = observation
+
+        job = jobs[job_id]
+
+        # Avoid repeatedly reading output files for jobs which
+        # have already been finalized while other jobs are running.
+        already_processed = (job.get("processingFinalized") and finalized
+                             and job.get("jobInfo") == job_info)
+
+        if not already_processed or all_confirmed:
+            persisted = _process_job(job, directories, job_info, cli,
+                                     finalized)
+
+            if not persisted:
+                logger.warning("Job %d no longer exists in benchmark #%d",
+                               job_id, run_nr)
+
+                continue
+
+        if cli:
+            _update_cli_metadata(benchmark, job_info)
+
+        if finalized:
+            final_job_infos.append(job_info)
+
+    # Missing or non-terminal jobs prevent benchmark finalization.
+    if len(final_job_infos) != len(job_ids):
+        return
+
+    state = get_benchmark_state(
+        [job_info.get("jobState") for job_info in final_job_infos])
+
+    if state is None:
+        return
+
+    benchmark_update = {
+        "state": state,
+        "endTime": get_current_datetime(),
+    }
+
+    if cli:
+        submit_times = [
+            timestamp for job_info in final_job_infos
+            if (timestamp := parse_job_time(job_info.get("submitTime"))
+                ) is not None
+        ]
+
+        end_times = [
+            timestamp for job_info in final_job_infos
+            if (timestamp := parse_job_time(job_info.get("endTime"))
+                ) is not None
+        ]
+
+        if submit_times:
+            benchmark_update["startTime"] = min(submit_times)
+
+        if end_times:
+            benchmark_update["endTime"] = max(end_times)
+
+    updated_benchmark = db.updateOne("benchmarks", {
+        "runNr": run_nr,
+        "state": "running",
+    }, {"$set": benchmark_update})
+
+    if updated_benchmark is not None:
+        logger.debug("Finalized benchmark #%d with state '%s'", run_nr, state)

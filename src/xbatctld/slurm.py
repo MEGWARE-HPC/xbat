@@ -8,7 +8,8 @@ from xbatctld.pipe import execute_on_host
 from shared import configuration as app_configuration, exc
 from shared.helpers import keys_exist, Singleton, to_camel_case
 from shared.files import read_file_to_str
-from shared.date import get_current_timestamp, iso8601_to_datetime, unix_ts_to_datetime_str, get_current_datetime
+from shared.date import get_current_timestamp, unix_ts_to_datetime_str, get_current_datetime
+from xbatctld.job_states import normalize_job_states, is_terminal_state, parse_job_time
 
 logger = logging.getLogger("xbatctld")
 
@@ -27,10 +28,16 @@ def use_testdata():
 class SlurmConnector(object, metaclass=Singleton):
     """SlurmConnector is a stateful interface to the Slurm commandline."""
     last_update = None
-    previously_recorded_jobs = []
+
     jobs = {}
+
+    # Most recent successful squeue snapshot.
+    # None means that the queue could not be retrieved.
+    queue_jobs = None
+
     nodes = {}
     partitions = {}
+
     _sinfo = {}
     _squeue = {}
     version = {}
@@ -73,34 +80,47 @@ class SlurmConnector(object, metaclass=Singleton):
 
     @_validate_data
     def get_jobs(self, force_refresh=False):
-        """Returns all jobs.
-        
-        :param force_refresh: instruct validation decorator to force refresh of data
         """
-        return self.jobs
+        Return cached Slurm job information.
+
+        Historical terminal records are retained for existing API consumers.
+        """
+        with lock:
+            return {
+                job_id: dict(job_info)
+                for job_id, job_info in self.jobs.items()
+            }
+
+    @_validate_data
+    def get_queue_jobs(self, force_refresh=False):
+        """
+        Return the most recent squeue snapshot.
+
+        None indicates that the queue could not be retrieved.
+        An empty dictionary represents a successful but empty queue.
+        """
+        with lock:
+            if self.queue_jobs is None:
+                return None
+
+            return {
+                job_id: dict(job_info)
+                for job_id, job_info in self.queue_jobs.items()
+            }
 
     @_validate_data
     def get_active_jobs(self, force_refresh=False):
         """
-        Returns all jobs that have not ended yet.
+        Return non-terminal jobs from the current queue snapshot.
 
-        Contrary to plain "squeue" jobs are present in "squeue --json" after completion for some time.
-
-        :param force_refresh: instruct validation decorator to force refresh of data
+        Historical cached jobs must not be treated as active jobs.
         """
         with lock:
-            active = {}
-            for jobId, job in self.jobs.items():
-                non_active = [
-                    "FAILED", "CANCELLED", "COMPLETED", "TIMEOUT", "DEADLINE"
-                ]
-
-                if not True in [
-                        state in job["jobState"] for state in non_active
-                ]:
-                    active[jobId] = job
-
-            return active
+            return {
+                job_id: dict(job_info)
+                for job_id, job_info in (self.queue_jobs or {}).items()
+                if not is_terminal_state(job_info.get("jobState"))
+            }
 
     @_validate_data
     def get_nodes(self, force_refresh=False):
@@ -140,125 +160,355 @@ class SlurmConnector(object, metaclass=Singleton):
             else:
                 logger.error("Could not determine Slurm version")
 
-    def update_job_scontrol(self, job_id):
-        """Updates job by parsing 'scontrol show job'.
+    def get_job_scontrol(self, job_id):
+        """
+        Retrieve job information directly from the Slurm controller.
 
-        This is used to update job information directly (e.g. after job completion as it may no longer be present in squeue).
-        
-        :param job_id: job id
+        Return values:
+            dict: Successfully retrieved job information.
+            {}: A record exists but cannot be safely interpreted.
+            None: No usable record could be retrieved.
         """
         if use_testdata():
-            return
+            return None
 
-        [ret, output] = execute_on_host(f"scontrol show job {job_id} --json")
+        job_id = int(job_id)
+
+        ret, output = execute_on_host(f"scontrol show job {job_id} --json")
+
         if ret != 0:
-            logger.error("[%s] Error calling scontrol show job %s", ret,
+            logger.debug("Could not retrieve job %d via scontrol: %s", job_id,
                          output)
-            return
+            return None
 
-        output = json.loads(output or "{}")
+        try:
+            response = json.loads(output or "{}")
 
-        if not ("jobs" in output) or not len(output["jobs"]):
-            return
+            records = response.get("jobs", [])
 
-        ret = self._parse_job(output["jobs"][0])
+            if not isinstance(records, list):
+                return {}
 
-        if not bool(ret):
-            return
+            if not records:
+                return None
 
-        self.jobs[int(job_id)] = ret
+            matches = []
+
+            for record in records:
+                record_id = record.get("job_id")
+
+                if isinstance(record_id, dict):
+                    record_id = record_id.get("number")
+
+                if record_id is None:
+                    continue
+
+                if int(record_id) == job_id:
+                    matches.append(record)
+
+            if len(matches) != 1:
+                return {}
+
+            return self._parse_job(matches[0])
+
+        except (ValueError, TypeError, KeyError, AttributeError):
+            logger.exception("Could not parse scontrol response for job %d",
+                             job_id)
+            return {}
+
+    @staticmethod
+    def _parse_sacct_jobs(output, job_ids):
+        """
+        Parse allocation-level sacct output.
+
+        Multiple records may exist for the same job ID due to requeueing
+        or job ID reuse.
+        """
+
+        result = {}
+        requested_ids = set(job_ids)
+
+        for line in output.splitlines():
+            if not line.strip():
+                continue
+
+            fields = line.split("|")
+
+            if len(fields) != 11:
+                raise ValueError(
+                    f"Unexpected sacct field count: {len(fields)}")
+
+            (
+                raw_job_id,
+                raw_state,
+                name,
+                username,
+                submit_time,
+                start_time,
+                end_time,
+                partition,
+                nodes,
+                cluster,
+                constraints,
+            ) = [field.strip() for field in fields]
+
+            # Ignore individual job steps and unsupported compound IDs.
+            if not raw_job_id.isdecimal():
+                continue
+
+            job_id = int(raw_job_id)
+
+            if job_id not in requested_ids:
+                continue
+
+            job_info = {
+                "jobId": job_id,
+                "jobState": normalize_job_states(raw_state),
+                "name": name,
+                "userName": username,
+                "partition": partition,
+                "nodes": nodes,
+                "cluster": cluster,
+
+                # Internal metadata; never included in the gRPC response.
+                "_xbat": "xbat" in constraints,
+            }
+
+            for key, value in (
+                ("submitTime", submit_time),
+                ("startTime", start_time),
+                ("endTime", end_time),
+            ):
+                timestamp = parse_job_time(value)
+
+                if timestamp is not None:
+                    job_info[key] = timestamp.isoformat()
+
+            result.setdefault(job_id, []).append(job_info)
+
+        return result
+
+    def get_jobs_sacct(self, job_ids):
+        """
+        Retrieve historical Slurm allocation records in a single request.
+
+        This method is intended as a fallback when a registered job
+        can no longer be retrieved from the Slurm controller.
+        """
+
+        if use_testdata() or not job_ids:
+            return {}
+
+        job_ids = sorted({int(job_id) for job_id in job_ids})
+
+        ids = ",".join(str(job_id) for job_id in job_ids)
+
+        fields = ("JobIDRaw,"
+                  "State%40,"
+                  "JobName%256,"
+                  "User%128,"
+                  "Submit,"
+                  "Start,"
+                  "End,"
+                  "Partition%128,"
+                  "NodeList%1024,"
+                  "Cluster%128,"
+                  "Constraints%256")
+
+        command = ("TZ=UTC SLURM_TIME_FORMAT=standard "
+                   "sacct "
+                   "--noheader "
+                   "--parsable2 "
+                   "--allocations "
+                   "--allusers "
+                   "--local "
+                   "--duplicates "
+                   f"--jobs={ids} "
+                   f"--format={fields}")
+
+        ret, output = execute_on_host(command)
+
+        if ret != 0:
+            logger.warning(
+                "Could not retrieve accounting records for %d jobs: %s",
+                len(job_ids), output)
+            return {}
+
+        try:
+            return self._parse_sacct_jobs(output, job_ids)
+
+        except ValueError:
+            logger.exception("Could not parse sacct response")
+            return {}
 
     def _parse_job(self, job):
+        """
+        Normalize a Slurm job record from squeue or scontrol.
+        """
 
         keys = [
-            'batch_host', 'cluster', 'command', 'current_working_directory',
-            'job_id', 'job_state', 'name', 'nodes', 'partition',
-            'standard_error', 'standard_output', 'user_name'
+            "batch_host",
+            "cluster",
+            "command",
+            "current_working_directory",
+            "job_id",
+            "job_state",
+            "name",
+            "nodes",
+            "partition",
+            "standard_error",
+            "standard_output",
+            "user_name",
         ]
 
-        time_keys = ["end_time", "start_time", "submit_time"]
+        time_keys = [
+            "end_time",
+            "start_time",
+            "submit_time",
+        ]
 
         all_keys = [*keys, *time_keys]
 
-        # only capture jobs that are started with the "xbat" constraint
-        if not ("xbat" in job["features"]):
+        # Only capture jobs using the XBAT constraint.
+        if "xbat" not in (job.get("features") or ""):
             return {}
 
         job_info = {}
 
-        for k, v in job.items():
-            if not (k in all_keys): continue
-            # some values stored differently across slurm versions
-            if isinstance(v, dict) and "number" in v:
-                v = v["number"]
-            if k in time_keys:
-                v = unix_ts_to_datetime_str(v) if v != 0 else None
-            job_info[to_camel_case(k)] = v
+        for key, value in job.items():
+            if key not in all_keys:
+                continue
 
-        # replace common patterns in paths
-        # TODO extend to all patterns
-        job_info["standardOutput"] = self._replace_patterns(
-            job_info["standardOutput"], job_info)
+            if isinstance(value, dict) and "number" in value:
+                if key in time_keys and (value.get("set") is False
+                                         or value.get("infinite") is True):
+                    value = None
+                else:
+                    value = value["number"]
 
-        job_info["standardError"] = self._replace_patterns(
-            job_info["standardError"], job_info)
+            if key in time_keys:
+                value = (unix_ts_to_datetime_str(value) if value else None)
 
-        if not isinstance(job_info["jobState"], list):
-            job_info["jobState"] = [job_info["jobState"]]
+            job_info[to_camel_case(key)] = value
+
+        if job_info.get("jobId") is None:
+            return {}
+
+        job_info["jobId"] = int(job_info["jobId"])
+
+        job_info["jobState"] = normalize_job_states(job_info.get("jobState"))
+
+        if not job_info["jobState"]:
+            return {}
+
+        for field in ("standardOutput", "standardError"):
+            value = job_info.get(field)
+
+            if (isinstance(value, str) and value and job_info.get("userName")
+                    and job_info.get("name")):
+                job_info[field] = self._replace_patterns(value, job_info)
 
         return job_info
 
     def _get_squeue(self):
-        """Retrieves and processes job information from Slurm squeue - returns camelCase."""
+        """
+        Retrieve the current Slurm queue.
 
-        output = ""
+        Keep current queue information separate from historical job data.
+        This method is called while the refresh lock is held.
+        """
+
         if use_testdata():
             output = read_file_to_str(TESTDATA_PATH / "squeue --json v22")
+
         else:
-            [ret, output] = execute_on_host("squeue --json --all")
+            ret, output = execute_on_host("squeue --json --all")
+
             if ret != 0:
-                logger.error("[%s] Error calling squeue %s", ret, output)
-                output = ""
+                logger.error("[%s] Error calling squeue: %s", ret, output)
 
-        output = json.loads(output or "{}")
+                self.queue_jobs = None
+                return
 
-        if not ("jobs" in output):
+        try:
+            response = json.loads(output or "{}")
+            records = response.get("jobs")
+
+            if not isinstance(records, list):
+                raise ValueError("Missing jobs list in squeue response")
+
+            current_jobs = {}
+
+            for record in records:
+                if "xbat" not in (record.get("features") or ""):
+                    continue
+
+                job_info = self._parse_job(record)
+
+                if not job_info:
+                    raise ValueError("Could not parse XBAT job record")
+
+                job_id = job_info["jobId"]
+
+                if (job_id in current_jobs
+                        and current_jobs[job_id] != job_info):
+                    raise ValueError(
+                        f"Ambiguous queue records for job {job_id}")
+
+                current_jobs[job_id] = job_info
+
+        except (ValueError, TypeError, KeyError, AttributeError):
+            logger.exception("Could not parse squeue response")
+
+            self.queue_jobs = None
             return
 
-        recorded_jobs = []
+        self.queue_jobs = current_jobs
 
-        for job in output["jobs"]:
-            ret = self._parse_job(job)
-            if not bool(ret):
+        # Retain recent terminal records for existing API consumers.
+        # Stale non-terminal records are deliberately not retained.
+        max_time = (get_current_datetime() - datetime.timedelta(days=7))
+
+        historical_jobs = {}
+
+        for job_id, job_info in self.jobs.items():
+            if job_id in current_jobs:
                 continue
-            job_id = int(job["job_id"])
-            self.jobs[job_id] = ret
-            recorded_jobs.append(job_id)
 
-        if use_testdata():
+            if not is_terminal_state(job_info.get("jobState"),
+                                     allow_preempted=True):
+                continue
+
+            end_time = parse_job_time(job_info.get("endTime"))
+
+            if end_time is not None and end_time >= max_time:
+                historical_jobs[job_id] = job_info
+
+        self.jobs = {
+            **historical_jobs,
+            **current_jobs,
+        }
+
+    def remember_terminal_job(self, job_info):
+        """
+        Cache verified terminal information without overwriting a newer
+        live queue record.
+        """
+
+        if not is_terminal_state(job_info.get("jobState"),
+                                 allow_preempted=True):
             return
 
-        # get all jobs that are dropped from squeue
-        # these must be updated one more time via scontrol as their last squeue record may be incomplete or outdated
-        dropped = list(set(self.previously_recorded_jobs) - set(recorded_jobs))
+        job_id = job_info["jobId"]
 
-        self.previously_recorded_jobs = recorded_jobs
+        with lock:
+            if job_id in (self.queue_jobs or {}):
+                return
 
-        for job_id in dropped:
-            self.update_job_scontrol(job_id)
-
-        # drop all jobs that ended more than 7days ago to prevent "memory leak"
-        max_time = get_current_datetime() - datetime.timedelta(days=7)
-
-        delete = []
-        for job_id in self.jobs:
-            end_time = self.jobs[job_id]["endTime"]
-            if end_time is None or end_time == 0: continue
-            if iso8601_to_datetime(end_time) < max_time:
-                delete.append(job_id)
-
-        for job_id in delete:
-            del self.jobs[job_id]
+            self.jobs[job_id] = {
+                key: value
+                for key, value in job_info.items() if not key.startswith("_")
+            }
 
     def _get_sinfo(self):
         """Retrieves and processes node/partition information from Slurm sinfo - returns camelCase."""

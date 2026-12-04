@@ -286,32 +286,71 @@ export const operators = {
 export const getJobState = (
     states: string[]
 ): { value: string; color: string } => {
-    let state: string;
+    const normalizedStates = [
+        ...new Set(states.map((state) => state.trim().toUpperCase()))
+    ];
 
-    switch (true) {
-        case states.includes("COMPLETED"):
-            state = "done";
-            break;
-        case states.includes("RUNNING"):
-            state = "running";
-            break;
-        case states.includes("PENDING"):
-            state = "pending";
-            break;
-        case states.includes("FAILED"):
-            state = "failed";
-            break;
-        case states.includes("TIMEOUT"):
-            state = "timeout";
-            break;
-        case states.includes("DEADLINE"):
-            state = "deadline";
-            break;
-        case states.includes("CANCELLED"):
-            state = "cancelled";
-            break;
-        default:
-            state = "unknown";
+    const runningStates = [
+        "RUNNING",
+        "COMPLETING",
+        "SUSPENDED",
+        "STOPPED",
+        "SIGNALING",
+        "STAGE_OUT",
+        "RESIZING"
+    ];
+
+    const pendingStates = [
+        "PENDING",
+        "CONFIGURING",
+        "REQUEUED",
+        "REQUEUE_FED",
+        "REQUEUE_HOLD",
+        "SPECIAL_EXIT",
+        "RESV_DEL_HOLD",
+        "POWER_UP_NODE"
+    ];
+
+    let state = "unknown";
+
+    if (normalizedStates.some((value) => runningStates.includes(value))) {
+        state = "running";
+    } else if (
+        normalizedStates.some((value) => pendingStates.includes(value))
+    ) {
+        state = "pending";
+    } else if (normalizedStates.length === 1) {
+        switch (normalizedStates[0]) {
+            case "COMPLETED":
+            case "DONE":
+                state = "done";
+                break;
+
+            case "FAILED":
+            case "BOOT_FAIL":
+            case "NODE_FAIL":
+            case "OUT_OF_MEMORY":
+            case "PREEMPTED":
+                state = "failed";
+                break;
+
+            case "TIMEOUT":
+                state = "timeout";
+                break;
+
+            case "DEADLINE":
+                state = "deadline";
+                break;
+
+            case "CANCELLED":
+            case "CANCELED":
+                state = "cancelled";
+                break;
+        }
     }
-    return { value: state, color: stateColors[state] };
+
+    return {
+        value: state,
+        color: stateColors[state]
+    };
 };
