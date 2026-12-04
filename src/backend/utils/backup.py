@@ -28,9 +28,9 @@ def data_anonymise(collection_db, username):
         'configuration.OUTPUT_DIRECTORY', 'configuration.LOG_DIRECTORY',
         'jobscriptFile', 'jobInfo.command', 'jobInfo.standardError',
         'jobInfo.standardOutput', 'jobInfo.userName',
-        'jobInfo.currentWorkingDirectory', 'standardOutput', 'user_name',
-        'homedirectory', 'misc.owner', 'members', 'user_type', 'uidnumber',
-        'gidnumber', 'last_login'
+        'processingIdentity.userName', 'jobInfo.currentWorkingDirectory',
+        'standardOutput', 'user_name', 'homedirectory', 'misc.owner',
+        'members', 'user_type', 'uidnumber', 'gidnumber', 'last_login'
     ]
 
     collection_db = replace_key_fields(collection_db,
