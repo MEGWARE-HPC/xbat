@@ -60,6 +60,7 @@ void CLogging::initLogging(config_map &config)
                           keywords::target = "/var/log/xbatd",
                           keywords::rotation_size = 1 * 1024 * 1024,
                           keywords::max_size = 10 * 1024 * 1024,
+                          keywords::max_files = 100,
                           keywords::scan_method = sinks::file::scan_matching,
                           keywords::format = format,
                           keywords::auto_flush = true,
