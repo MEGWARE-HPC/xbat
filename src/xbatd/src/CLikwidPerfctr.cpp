@@ -311,12 +311,12 @@ int CLikwidPerfctr::measureSets()
             auto resolveScale =
                 [&](const std::string &name) -> std::optional<double>
             {
-                if (meta.canonicalUnit.empty())
+                if (meta.byteUnit.empty())
                     return meta.scale;
 
                 return LikwidUnits::byteScale(
                     name,
-                    meta.canonicalUnit);
+                    meta.byteUnit);
             };
 
             auto warnUnsupported =
@@ -344,7 +344,7 @@ int CLikwidPerfctr::measureSets()
                     warnUnsupported(
                         setName,
                         "cannot convert " +
-                            sourceMetric + " to " + meta.canonicalUnit);
+                            sourceMetric + " to " + meta.byteUnit);
                     continue;
                 }
 
@@ -388,7 +388,7 @@ int CLikwidPerfctr::measureSets()
                             setList[m],
                             "cannot convert " +
                                 std::string(channelRawName) +
-                                " to " + meta.canonicalUnit);
+                                " to " + meta.byteUnit);
 
                         valid = false;
                         break;
