@@ -5,6 +5,7 @@ from shared import httpErrors
 from shared.mongodb import MongoDB
 from shared.helpers import sanitize_mongo
 from shared.date import get_current_timestamp
+from backend.restapi.utils.node_benchmarks import has_valid_benchmarks
 from backend.restapi.access_control import check_user_permissions
 from backend.restapi.user_helper import get_user_from_token, create_user_benchmark_filter
 from backend.restapi.api.nodes import get_all as get_node_by_hash
@@ -280,17 +281,8 @@ def register(jobId):
             # check when node was last updated since benchmarking may have failed and therefore a new benchmark is required
             # if no benchmarks are present
 
-            # determine whether required benchmarks are present: require bandwidth_mem, peakflops, peakflops_sp entry
-            benchmarks = node.get("benchmarks") or {}
-            # check presence of memory bandwidth benchmark
-            has_bandwidth = "bandwidth_mem" in benchmarks
-            # check presence of peakflops_dp and peakflops_sp
-            has_peakflops_dp = ("peakflops" in benchmarks
-                                and benchmarks.get("peakflops") is not None)
-            has_peakflops_sp = ("peakflops_sp" in benchmarks
-                                and benchmarks.get("peakflops_sp") is not None)
-            # required benchmark completeness
-            has_required_benchmarks = has_bandwidth and has_peakflops_dp and has_peakflops_sp
+            has_required_benchmarks = has_valid_benchmarks(
+                node.get("benchmarks"))
             # check if benchmarking window expired
             benchmarking_window_expired = not (
                 "lastUpdate" in node) or get_current_timestamp(
