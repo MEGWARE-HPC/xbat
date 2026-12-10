@@ -29,6 +29,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved xbatd for el8 and el9
 - upgraded LIKWID to v5.5.2 (#247)
 - relocated the xbatd binary to avoid accidental direct execution by users (#185)
+- improved CSV/JSON export filenames to follow the existing graph export naming convention (#270)
 
 ### Fixed
 
@@ -40,6 +41,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved benchmark submission experience and fix disabled activator (#253)
 - standardized Home folder naming and labels in the folder system (#225)
 - incorrect LIKWID DRAM benchmark working-set sizes caused by uninitialized CPU cache totals (#264)
+- multi-job statistics CSV exports to correctly include data from all selected jobs (#189)
 
 ## v1.3.0 - 2026-05-08
 
