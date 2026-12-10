@@ -30,6 +30,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - upgraded LIKWID to v5.5.2 (#247)
 - relocated the xbatd binary to avoid accidental direct execution by users (#185)
 - improved benchmark and job refresh management and optimized job resource caching
+- improved CSV/JSON export filenames to follow the existing graph export naming convention (#270)
 
 ### Fixed
 
@@ -43,6 +44,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - incorrect LIKWID DRAM benchmark working-set sizes caused by uninitialized CPU cache totals (#264)
 - unexpected job selection resets when switching between jobs within a benchmark (#187)
 - potential stale data and race conditions during asynchronous job data loading (#187)
+- multi-job statistics CSV exports to correctly include data from all selected jobs (#189)
 
 ## v1.3.0 - 2026-05-08
 
