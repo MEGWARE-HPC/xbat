@@ -5,10 +5,10 @@ from shared import httpErrors
 from shared.mongodb import MongoDB
 from shared.helpers import sanitize_mongo
 from shared.date import get_current_timestamp
-from backend.restapi.utils.node_benchmarks import has_valid_benchmarks
 from backend.restapi.access_control import check_user_permissions
 from backend.restapi.user_helper import get_user_from_token, create_user_benchmark_filter
 from backend.restapi.api.nodes import get_all as get_node_by_hash
+from backend.utils.node_benchmarks import has_valid_benchmarks
 
 BENCHMARKING_WINDOW = 900  # 15 minutes
 
