@@ -31,6 +31,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - relocated the xbatd binary to avoid accidental direct execution by users (#185)
 - improved benchmark and job refresh management and optimized job resource caching
 - improved CSV/JSON export filenames to follow the existing graph export naming convention (#270)
+- improved xbatd log rotation and retention with timestamped and numbered log files and retention across daemon restarts (#275)
 
 ### Fixed
 
@@ -45,6 +46,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - unexpected job selection resets when switching between jobs within a benchmark (#187)
 - potential stale data and race conditions during asynchronous job data loading (#187)
 - multi-job statistics CSV exports to correctly include data from all selected jobs (#189)
+- xbatd hanging during log rotation due to a known Boost.Log issue (#275)
 
 ## v1.3.0 - 2026-05-08
 
