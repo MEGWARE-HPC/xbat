@@ -1,6 +1,12 @@
 import { operators } from "~/utils/misc";
 import { decodeBraceNotation, isValidBrace } from "~/utils/braceNotation";
-import { humanSizeFixed, CONVERSION_SIZES } from "~/utils/conversion";
+import {
+    commonMeasurementUnit,
+    getMeasurementUnit,
+    measurementUnitRatio,
+    scaleStatistics
+} from "~/utils/measurementUnits";
+import type { MeasurementUnit } from "~/utils/measurementUnits";
 import { colors } from "~/utils/colors";
 import { ArrayUtils } from "~/utils/array";
 import { extractNumber } from "~/utils/string";
@@ -10,17 +16,6 @@ import type { StoreGraphReturnDefault } from "~/store/graph";
 import type { SystemInfo } from "~/repository/modules/nodes";
 
 const { allTitels: benchmarkTitles } = useNodeBenchmarks();
-
-const parseGeneralUnit = (unit: string) => {
-    const match = unit.match(/^([KMGTP]?)([a-zA-Z\/]+)$/);
-    if (!match) return { prefix: "", base: unit, index: 0 };
-    const [, prefix, base] = match;
-    return {
-        prefix,
-        base,
-        index: CONVERSION_SIZES.indexOf(prefix.toUpperCase())
-    };
-};
 
 let __lastLevel: string | null = null;
 
@@ -43,8 +38,7 @@ export const useGraph = () => {
         }
 
         const unitInfoList: {
-            baseUnit: string;
-            unitIndex: number;
+            unit: MeasurementUnit;
             jobId: number;
             prefix: string;
         }[] = [];
@@ -65,12 +59,18 @@ export const useGraph = () => {
 
             if (!measurements?.traces?.length) continue;
 
-            const unit = measurements.traces[0]?.unit ?? "";
+            const unit = getMeasurementUnit(measurements.traces[0]);
 
-            const parsed = parseGeneralUnit(unit);
+            if (!unit) {
+                console.warn(
+                    `Missing or invalid measurement unit for job ${jobId}`
+                );
+
+                continue;
+            }
+
             unitInfoList.push({
-                baseUnit: parsed.base,
-                unitIndex: parsed.index,
+                unit,
                 jobId,
                 prefix
             });
@@ -90,11 +90,21 @@ export const useGraph = () => {
             ]);
         }
 
-        const unifiedBaseUnit = unitInfoList[0].baseUnit;
-        const unifiedUnitIndex = Math.max(
-            ...unitInfoList.map((u) => u.unitIndex)
+        const unifiedUnit = commonMeasurementUnit(
+            unitInfoList.map(({ unit }) => unit)
         );
-        const unifiedUnit = `${CONVERSION_SIZES[unifiedUnitIndex]}${unifiedBaseUnit}`;
+
+        if (!unifiedUnit) {
+            console.warn("Incompatible measurement units across jobs");
+
+            return {
+                traces: [],
+                layout: createLayout({
+                    dataCount: 0,
+                    noData: true
+                })
+            };
+        }
 
         let all: {
             traces: Partial<Trace>[];
