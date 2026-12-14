@@ -83,13 +83,6 @@ export const useGraph = () => {
             };
         }
 
-        const allBaseUnits = new Set(unitInfoList.map((u) => u.baseUnit));
-        if (allBaseUnits.size > 1) {
-            console.warn("Inconsistent base units across jobs:", [
-                ...allBaseUnits
-            ]);
-        }
-
         const unifiedUnit = commonMeasurementUnit(
             unitInfoList.map(({ unit }) => unit)
         );
@@ -99,10 +92,7 @@ export const useGraph = () => {
 
             return {
                 traces: [],
-                layout: createLayout({
-                    dataCount: 0,
-                    noData: true
-                })
+                layout: createLayout({ dataCount: 0, noData: true })
             };
         }
 
@@ -114,7 +104,7 @@ export const useGraph = () => {
         } = {
             traces: [],
             dataCount: 0,
-            unit: unifiedUnit,
+            unit: unifiedUnit.label,
             traceCount: 0
         };
 
@@ -124,8 +114,7 @@ export const useGraph = () => {
                 jobId,
                 prefix,
                 traceCount: all.traceCount,
-                unifiedBaseUnit,
-                unifiedUnitIndex
+                unifiedUnit
             });
 
             if (!result?.traces.length) continue;
@@ -190,15 +179,13 @@ export const useGraph = () => {
         jobId,
         prefix = "",
         traceCount = 0,
-        unifiedBaseUnit,
-        unifiedUnitIndex
+        unifiedUnit
     }: {
         storeGraph: StoreGraphReturnDefault;
         jobId: number;
         prefix?: string;
         traceCount?: number;
-        unifiedBaseUnit: string;
-        unifiedUnitIndex: number;
+        unifiedUnit: MeasurementUnit;
     }) => {
         const { $graphStore } = useNuxtApp();
 
@@ -215,9 +202,7 @@ export const useGraph = () => {
             return {
                 traces: [],
                 dataCount: 0,
-                unit: "",
-                baseUnit: "",
-                unitIndex: 0
+                unit: unifiedUnit.label
             };
 
         let measurements = result.traces;
@@ -227,8 +212,30 @@ export const useGraph = () => {
         let interval = 0;
 
         // assume same unit for all traces
-        const unit = measurements[0]?.unit || "";
-        const parsedUnit = parseGeneralUnit(unit);
+        const sourceUnit = getMeasurementUnit(measurements[0]);
+
+        if (!sourceUnit) {
+            return {
+                traces: [],
+                dataCount: 0,
+                unit: unifiedUnit.label
+            };
+        }
+
+        const conversionFactor = measurementUnitRatio(sourceUnit, unifiedUnit);
+
+        if (conversionFactor === null) {
+            return {
+                traces: [],
+                dataCount: 0,
+                unit: unifiedUnit.label
+            };
+        }
+
+        const convertValues = (values: number[]): number[] =>
+            conversionFactor === 1
+                ? values
+                : values.map((value) => value * conversionFactor);
 
         const modifiers = storeGraph.modifiers.value;
         const settings = storeGraph.settings.value;
@@ -262,11 +269,12 @@ export const useGraph = () => {
             const metricName = prefix + (overrideName || metric.name);
             const metricRawName = metric.rawName;
 
-            const conversionFactor = Math.pow(
-                1000,
-                parsedUnit.index - unifiedUnitIndex
+            const values = convertValues(metric.values);
+
+            const statistics = scaleStatistics(
+                metric.statistics,
+                conversionFactor
             );
-            const values = metric.values.map((v) => v * conversionFactor);
             xMax = Math.max(values.length, xMax);
 
             let visible: string | boolean = settings.visible.length
@@ -285,8 +293,8 @@ export const useGraph = () => {
                         ) {
                             if (
                                 !operators[modifiers[o]](
-                                    metric.statistics[
-                                        modifiers.filterBy.toLowerCase()
+                                    statistics[
+                                        modifiers.filterBy.toLowerCase() as keyof typeof statistics
                                     ],
                                     modifiers[f]
                                 )
@@ -329,7 +337,7 @@ export const useGraph = () => {
                 visible: visible,
                 rawName: metricRawName,
                 table: metric.table,
-                unit: `${CONVERSION_SIZES[unifiedUnitIndex]}${parsedUnit.base}`,
+                unit: unifiedUnit.label,
                 color: palette[traceCount % palette.length],
                 uid: metric.uid
             });
@@ -339,7 +347,7 @@ export const useGraph = () => {
                 trace.stackgroup = "one";
             }
 
-            trace.statistics = metric.statistics;
+            trace.statistics = statistics;
             traceCount += 1;
             traces.push(trace);
         }
@@ -352,7 +360,8 @@ export const useGraph = () => {
             traces.push(
                 createTrace({
                     name: `${metric} avg`,
-                    y: statistics.values.avg,
+                    y: convertValues(statistics.values.avg),
+                    unit: unifiedUnit.label,
                     interval,
                     legendgroup: legendgroup,
                     width: 3,
@@ -362,7 +371,8 @@ export const useGraph = () => {
                 }),
                 createTrace({
                     name: `${metric} max`,
-                    y: statistics.values.max,
+                    y: convertValues(statistics.values.max),
+                    unit: unifiedUnit.label,
                     interval,
                     legendgroup: legendgroup,
                     // fill: "tonexty",
@@ -373,7 +383,8 @@ export const useGraph = () => {
                 }),
                 createTrace({
                     name: `${metric} min`,
-                    y: statistics.values.min,
+                    y: convertValues(statistics.values.min),
+                    unit: unifiedUnit.label,
                     interval,
                     legendgroup: legendgroup,
                     // fill: "tonexty",
@@ -567,13 +578,6 @@ export const useGraph = () => {
                         break;
                 }
 
-                const isBandwidth = benchmark.includes("bandwidth");
-
-                const baseUnit = unit.substring(
-                    0,
-                    unit.length - (isBandwidth ? "B/s".length : "FLOPS".length)
-                );
-
                 const uidNode =
                     query.level === "job" ? nodeNames[0] : query.node;
 
@@ -596,12 +600,13 @@ export const useGraph = () => {
                     overrideName || `Peak ${benchmarkTitles.value[benchmark]}`;
 
                 const nameWithScale = `${stripScaleSuffix(baseName)}${scaleSuffix}`;
-                const scaledPeak = humanSizeFixed(peak, baseUnit);
+                const scaledPeak = peak / unifiedUnit.scale;
 
                 traces.push(
                     createTrace({
                         name: nameWithScale,
                         y: new Array(xMax).fill(scaledPeak),
+                        unit: unifiedUnit.label,
                         interval,
                         legendgroup: "benchmarks",
                         rawName: "Peaks",
@@ -634,9 +639,7 @@ export const useGraph = () => {
         return {
             traces,
             dataCount,
-            unit,
-            baseUnit: parsedUnit.base,
-            unitIndex: parsedUnit.index
+            unit: unifiedUnit.label
         };
     };
 
