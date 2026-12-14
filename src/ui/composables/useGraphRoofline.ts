@@ -4,6 +4,7 @@ import { ArrayUtils } from "~/utils/array";
 import { useGraphBase } from "~/components/graphs/useGraphBase";
 import type { Graph, Trace } from "~/types/graph";
 import type { StoreGraphReturnRoofline } from "~/store/graph";
+import { getBaseValues, GIGA } from "~/utils/measurementUnits";
 
 export const useGraphRoofline = () => {
     const { createLayout, createTrace } = useGraphBase();
@@ -20,35 +21,35 @@ export const useGraphRoofline = () => {
         if (!query.node || !(query.node in benchmarks))
             return { traces: [], dataCount: 0 };
 
-        let nodeBenchmarks: Record<string, number> = {};
-        // convert to GLOPS and GBytes/s
+        const nodeBenchmarks: Record<string, number> = {};
+        // Convert FLOPS and bytes/s to decimal giga units.
         Object.entries(benchmarks[query.node]).forEach(([benchmark, value]) => {
-            nodeBenchmarks[benchmark] = benchmark.startsWith("bandwidth")
-                ? value / 1024 / 1024 / 1024
-                : value / 1000 / 1000 / 1000;
+            nodeBenchmarks[benchmark] = value / GIGA;
         });
 
-        // // sort for consistent coloring
-        const visibleFlops = query.plotFlops.sort();
+        // A missing bandwidth peak must not produce an invalid ceiling.
+        if (
+            !Number.isFinite(nodeBenchmarks.bandwidth_mem) ||
+            nodeBenchmarks.bandwidth_mem <= 0
+        )
+            return { traces: [], dataCount: 0 };
+
+        // Only draw selected ceilings with measured, valid peaks.
+        const visibleFlops = query.plotFlops
+            .filter(
+                (name) =>
+                    name.startsWith("peakflops") &&
+                    Number.isFinite(nodeBenchmarks[name]) &&
+                    nodeBenchmarks[name] > 0
+            )
+            .sort();
+        if (!visibleFlops.length) return { traces: [], dataCount: 0 };
         const visibleMemory = ["bandwidth_mem"];
 
-        // // ceiling across all flop-types
         const maxCeiling = Math.max(
-            ...Object.keys(nodeBenchmarks)
-                .filter(
-                    (x) => x.startsWith("peakflops") && visibleFlops.includes(x)
-                )
-                .map((x) => nodeBenchmarks[x])
+            ...visibleFlops.map((name) => nodeBenchmarks[name])
         );
-
-        const maxBandwidth = Math.max(
-            ...Object.keys(nodeBenchmarks)
-                .filter(
-                    (x) =>
-                        x.startsWith("bandwidth") && visibleMemory.includes(x)
-                )
-                .map((x) => nodeBenchmarks[x])
-        );
+        const maxBandwidth = nodeBenchmarks.bandwidth_mem;
 
         // calculate all intersection points of left-most (highest) bandwidth with all flop ceilings
         // required to draw ceiling only after first intersection
@@ -135,9 +136,11 @@ export const useGraphRoofline = () => {
                     (entry.metric == "FLOPS" &&
                         ["SP", "DP"].includes(entry.name)) ||
                     (entry.metric == "Data Volume" && entry.name == "total")
-                )
-                    measurements[entry.jobId][entry.name] =
-                        entry?.rawValues || entry.values;
+                ) {
+                    const values = getBaseValues(entry);
+                    if (values !== null)
+                        measurements[entry.jobId][entry.name] = values;
+                }
             }
         }
 
@@ -179,14 +182,21 @@ export const useGraphRoofline = () => {
                         break;
                 }
 
-                if (!avgFlops || !avgDataVolumes) continue;
+                if (
+                    !Number.isFinite(avgFlops) ||
+                    avgFlops <= 0 ||
+                    !Number.isFinite(avgDataVolumes) ||
+                    avgDataVolumes <= 0
+                )
+                    continue;
 
-                // GFLOPS
-                avgFlops = avgFlops / 1000 / 1000 / 1000;
-                // GByte
-                avgDataVolumes = avgDataVolumes / 1024 / 1024 / 1024;
-
+                // Keep the existing model; equal decimal giga factors cancel.
                 const operationIntensity = avgFlops / avgDataVolumes;
+                if (
+                    !Number.isFinite(operationIntensity) ||
+                    operationIntensity <= 0
+                )
+                    continue;
                 if (operationIntensity > maxOI) maxOI = operationIntensity;
 
                 const uid = `${jobId}-${precision}`;
@@ -201,7 +211,7 @@ export const useGraphRoofline = () => {
                 traces.push(
                     createTrace({
                         name: metricName,
-                        y: [avgFlops],
+                        y: [avgFlops / GIGA],
                         x: [operationIntensity],
                         mode: "markers",
                         uid: uid,
