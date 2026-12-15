@@ -66,6 +66,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - stricter validation of job and node registration data
 - xbatd uses a dedicated home directory and restricts access to its files
 - reduced database permissions of xbatd
+- xbatd configuration and logs are only accessible by root
 
 ## v1.3.0 - 2026-05-08
 
