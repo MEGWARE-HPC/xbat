@@ -16,7 +16,7 @@ from shared.helpers import sanitize_mongo, replace_runNr, desanitize_mongo, str_
 from backend.restapi.grpc_client import XbatCtldRpcClient
 from backend.restapi.access_control import check_user_permissions
 from backend.restapi.user_helper import get_user_from_token, create_user_benchmark_filter
-from backend.utils.backup import save_benchmarks, process_collection, replace_jobId_json, clickhouse_import_csvs, pigz_compress, pigz_decompress, count_csv_files
+from backend.utils.backup import save_benchmarks, process_collection, replace_jobId_json, clickhouse_import_csvs, pigz_compress, pigz_decompress, count_csv_files, remove_stale_exports
 from backend.utils.questdb_clickhouse_migration import detect_format, convert_to_clickhouse
 from shared.clickhouse import ClickHouse
 import asyncio
@@ -363,9 +363,11 @@ def backup_mongoDB():
         raise httpErrors.Forbidden(
             "Only administrators are allowed to perform this action")
 
-    backup_uuid = str(uuid.uuid1())
+    remove_stale_exports(EXPORT_PATH)
+
+    backup_uuid = str(uuid.uuid4())
     folder_path = EXPORT_PATH / backup_uuid
-    folder_path.mkdir(parents=True, exist_ok=True)
+    folder_path.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     try:
         collections = db.list_collection_names()
@@ -373,6 +375,9 @@ def backup_mongoDB():
             return {}, 204
 
         for collection_name in collections:
+            # access tokens are short-lived and must not leave the database
+            if collection_name == "tokens":
+                continue
             file_path = folder_path / f"{collection_name}.json"
             database = db.getMany(collection_name, {})
             with open(file_path, "w") as f:
@@ -413,9 +418,11 @@ async def export_benchmark():
     data = request.get_json()
     runNrs = data["runNrs"]
     anonymise = data["anonymise"]
-    manager_uuid = str(uuid.uuid1())
+    remove_stale_exports(EXPORT_PATH)
+
+    manager_uuid = str(uuid.uuid4())
     folder_path = EXPORT_PATH / manager_uuid
-    folder_path.mkdir(parents=True, exist_ok=True)
+    folder_path.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     for runNr in runNrs:
         try:

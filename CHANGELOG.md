@@ -51,6 +51,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - hardened job submission
 - tightened login and token handling
 - stricter permission checks for user, project and settings management
+- restricted contents of benchmark import, export and database backup
 
 ## v1.3.0 - 2026-05-08
 

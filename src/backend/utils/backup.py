@@ -62,6 +62,9 @@ def save_as_json(path, collection, filter_key, filter_value, anonymise,
                                           {filter_key: filter_value})
             if anonymise:
                 collection_db = data_anonymise(collection_db, username)
+            # credentials are never exported
+            if collection == 'users' and isinstance(collection_db, dict):
+                collection_db.pop("password", None)
             if collection_db:
                 with open(path, "w") as file:
                     json.dump(sanitize_mongo(collection_db), file)
@@ -627,6 +630,10 @@ def _process_item(collection,
         db.replaceOne(collection, lookup_filter, item)
 
 
+IMPORTABLE_COLLECTIONS = ("benchmarks", "jobs", "outputs", "nodes", "users",
+                          "projects", "configurations")
+
+
 def process_collection(collection, data, db, update_collections,
                        is_reassigned_run_nr):
     """
@@ -638,8 +645,21 @@ def process_collection(collection, data, db, update_collections,
     :param update_collections: Whether to update existing items
     :param is_reassigned_run_nr: Whether runNr was reassigned
     """
+    # only collections that are part of an export may be imported
+    if collection not in IMPORTABLE_COLLECTIONS:
+        logger.warning("Skipping import of unsupported collection")
+        return
+
     # Normalize data to list
     items = data if isinstance(data, list) else [data]
+
+    if collection == "users":
+        # accounts are never overwritten and never imported with elevated permissions or credentials
+        update_collections = False
+        for item in items:
+            item["password"] = ""
+            if item.get("user_type") not in ("guest", "user", "demo"):
+                item["user_type"] = "user"
 
     # Determine lookup key based on collection
     lookup_keys = {
@@ -658,6 +678,25 @@ def process_collection(collection, data, db, update_collections,
     for item in items:
         _process_item(collection, item, db, update_collections,
                       is_reassigned_run_nr, lookup_key)
+
+
+def remove_stale_exports(export_path, max_age=3600):
+    """
+    Remove left over export files and folders older than max_age seconds.
+    """
+    if not export_path.is_dir():
+        return
+    threshold = time.time() - max_age
+    for entry in export_path.iterdir():
+        try:
+            if entry.stat().st_mtime > threshold:
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError as e:
+            logger.error("Could not remove stale export '%s' - %s", entry, e)
 
 
 def pigz_compress(input_path, uuid):
