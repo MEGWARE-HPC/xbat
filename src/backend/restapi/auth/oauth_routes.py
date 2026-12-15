@@ -4,7 +4,7 @@ from .models import User
 from werkzeug.security import gen_salt
 from flask import request, render_template, session, Blueprint, current_app as app
 from shared import httpErrors
-from backend.restapi.mod_oauth import authorization, CustomRevocationEndpoint, get_tokeninfo
+from backend.restapi.mod_oauth import authorization, CustomRevocationEndpoint, get_tokeninfo, login_throttled, record_failed_login
 
 bp = Blueprint("oauth", __name__, template_folder="templates")
 
@@ -35,10 +35,16 @@ def authorize():
             "username"] or not request.authorization["password"]:
         raise httpErrors.Unauthorized()
 
-    user = User.load_user(request.authorization["username"])
+    username = str(request.authorization["username"])[:64]
+
+    if login_throttled(username):
+        raise httpErrors.Unauthorized()
+
+    user = User.load_user(username)
 
     if user is None or not user.is_active() or not user.check_password(
             request.authorization["password"]):
+        record_failed_login(username)
         raise httpErrors.Unauthorized()
 
     # users may only authorize their own client

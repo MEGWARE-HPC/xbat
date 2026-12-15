@@ -12,6 +12,7 @@ from backend.restapi.auth.ipa import IPAConnection
 from backend.restapi.auth.ldap import LDAPConnection
 from backend.restapi.auth.models import Client, Token, User
 from backend.restapi.grpc_client import XbatCtldRpcClient
+from backend.restapi.valkey import Valkey
 
 AUTHENTICATION_PROVIDER = app.config["CONFIG"]["authentication"]["provider"]
 
@@ -19,6 +20,25 @@ ipa = IPAConnection()
 ldap = LDAPConnection()
 db = MongoDB()
 rpcClient = XbatCtldRpcClient()
+valkey = Valkey()
+
+MAX_FAILED_LOGINS = 10
+FAILED_LOGIN_WINDOW = 15 * 60  # seconds
+
+
+def _failed_login_key(username):
+    address = request.headers.get("X-Real-IP") or request.remote_addr or ""
+    return f"failed-logins:{address}:{username}"
+
+
+def login_throttled(username):
+    """Checks whether too many failed logins were recorded recently."""
+    count = valkey.get_counter(_failed_login_key(username))
+    return count is not None and count >= MAX_FAILED_LOGINS
+
+
+def record_failed_login(username):
+    valkey.increment(_failed_login_key(username), FAILED_LOGIN_WINDOW)
 
 DAEMON_CLIENT_ID = "xbatd"
 VALID_USERNAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$")
@@ -81,6 +101,7 @@ class PasswordGrant(grants.ResourceOwnerPasswordCredentialsGrant):
             user.last_login = get_current_datetime()
             user.update()
             return user
+        record_failed_login(str(username)[:64])
         raise httpErrors.OAuthLoginGrantError()
 
 
@@ -112,6 +133,11 @@ def validate_client(client_id):
     # users may only request tokens for their own clients
     if client_id not in (f"wf_{username}", username):
         raise httpErrors.OAuthLoginError()
+
+    if login_throttled(username):
+        app.logger.warning("Too many failed logins for user '%s'", username)
+        raise httpErrors.OAuthLoginError(
+            "Too many failed login attempts. Please try again later.")
 
     user = User.load_user(username)
 
@@ -159,6 +185,7 @@ def validate_client(client_id):
     if user_info is None or not bool(user_info) or not (
             "uidnumber" in user_info
     ) or not ("gidnumber" in user_info) or not ("homedirectory" in user_info):
+        record_failed_login(username)
         raise httpErrors.OAuthLoginError()
 
     uid = get_entry_string(user_info["uidnumber"])

@@ -72,6 +72,30 @@ class Valkey():
 
         return result
 
+    def _counter(self, operation, key, expire=None):
+        if self.connection_pool is None:
+            if not self.connect():
+                return None
+        try:
+            with redis.Redis(connection_pool=self.connection_pool) as client:
+                if operation == "increment":
+                    value = client.incr(key)
+                    if value == 1 and expire:
+                        client.expire(key, expire)
+                    return value
+                value = client.get(key)
+                return int(value) if value is not None else 0
+        except (redis.exceptions.RedisError, ValueError) as e:
+            logger.error("Error calling valkey.\n %s", format_error(e))
+        return None
+
+    def increment(self, key, expire):
+        """Increments counter which expires after the specified time (seconds)."""
+        return self._counter("increment", key, expire)
+
+    def get_counter(self, key):
+        return self._counter("get", key)
+
     def get(self, key):
         return self._execute("get", key)
 
