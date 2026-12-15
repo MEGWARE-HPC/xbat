@@ -86,7 +86,13 @@ http {
 
 	keepalive_timeout  65;
 
-	client_max_body_size 0;
+	client_max_body_size 10M;
+
+	server_tokens off;
+
+	# basic flood protection for authentication endpoints
+	limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/s;
+	limit_req_status 429;
 
 	gzip  on;
     gzip_types text/plain text/css application/json application/javascript font/woff font/woff2 text/javascript;
@@ -118,6 +124,11 @@ http {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto $scheme;
+
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" always;
         
 
         location / {
@@ -126,7 +137,7 @@ http {
         }
 
         # /import route with higher read timeout and increased client body size
-        location ~ /benchmarks/import {
+        location = /api/v1/benchmarks/import {
             client_max_body_size 5G;
             proxy_pass http://docker-xbat-backend;
             proxy_redirect http://docker-xbat-backend/ $scheme://$http_host/;
@@ -137,14 +148,20 @@ http {
         }
 
         # /export and /measurements routes with higher read timeout
-        location ~ /(benchmarks/export|measurements/[^/]+/(csv|json)) {
+        location ~ ^/api/v1/(benchmarks/export|measurements/[^/]+/(csv|json))$ {
             proxy_pass http://docker-xbat-backend;
             proxy_redirect http://docker-xbat-backend/ $scheme://$http_host/;
             proxy_read_timeout 900s;
             proxy_buffering off;
         }
 
-        location ~ /(api/v1|oauth|swagger)/ {
+        location ^~ /oauth/ {
+            limit_req zone=auth burst=200 nodelay;
+            proxy_pass http://docker-xbat-backend;
+            proxy_redirect http://docker-xbat-backend/ $scheme://$http_host/;
+        }
+
+        location ~ ^/(api/v1|swagger)/ {
             proxy_pass http://docker-xbat-backend;
             proxy_redirect http://docker-xbat-backend/ $scheme://$http_host/;
         }

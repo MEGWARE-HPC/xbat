@@ -57,6 +57,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - job files in the home directory are now accessed with the permissions of the user
 - names and labels are rendered as plain text in the UI
 - stricter credential validation for external authentication providers (IPA certificate verification is now enabled by default for new installations)
+- stricter nginx routing, request limits and response headers
 
 ## v1.3.0 - 2026-05-08
 
