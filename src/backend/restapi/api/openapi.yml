@@ -1651,7 +1651,6 @@ components:
               - settings_r
               - user_self_r
               - users_r
-              - benchmarks_dr
             guest:
               - benchmarks_r
               - configurations_r
