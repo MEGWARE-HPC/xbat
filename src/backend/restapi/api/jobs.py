@@ -5,7 +5,7 @@ from shared import httpErrors
 from shared.mongodb import MongoDB
 from shared.helpers import sanitize_mongo
 from shared.date import get_current_timestamp
-from backend.restapi.access_control import check_user_permissions
+from backend.restapi.access_control import check_user_permissions, check_read_access
 from backend.restapi.user_helper import get_user_from_token, create_user_benchmark_filter
 from backend.restapi.api.nodes import get_all as get_node_by_hash
 
@@ -140,6 +140,10 @@ def patch(jobId):
         raise httpErrors.BadRequest(
             "Invalid jobId or no patchable properties provided")
 
+    if not isinstance(data["variantName"],
+                      str) or len(data["variantName"]) > 256:
+        raise httpErrors.BadRequest("Invalid variant name")
+
     result = db.updateOne(
         "jobs", {"jobId": jobId},
         {"$set": {
@@ -157,6 +161,8 @@ def get_output(jobId):
     is returned along with a status code of 200. If the output is
     :return: output with meta data
     """
+    check_read_access(jobId)
+
     result = db.getOne("outputs", {"jobId": int(jobId)}, {"_id": False})
 
     if result is None:

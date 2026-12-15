@@ -16,6 +16,7 @@ from shared.helpers import sanitize_mongo, replace_runNr, desanitize_mongo, str_
 from backend.restapi.grpc_client import XbatCtldRpcClient
 from backend.restapi.access_control import check_user_permissions
 from backend.restapi.user_helper import get_user_from_token, create_user_benchmark_filter
+from backend.restapi.utils.configurations import get_user_configurations
 from backend.utils.backup import save_benchmarks, process_collection, replace_jobId_json, clickhouse_import_csvs, pigz_compress, pigz_decompress, count_csv_files, remove_stale_exports
 from backend.utils.questdb_clickhouse_migration import detect_format, convert_to_clickhouse
 from shared.clickhouse import ClickHouse
@@ -24,6 +25,9 @@ import asyncio
 db = MongoDB()
 clickhouse = ClickHouse()
 rpcClient = XbatCtldRpcClient()
+
+MAX_NAME_LENGTH = 256
+VALID_VARIABLE_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 EXPORT_PATH = Path("/tmp/xbat/export")
 IMPORT_PATH = Path("/tmp/xbat/import")
@@ -262,6 +266,9 @@ def patch(runNr):
             "Invalid run number or no patchable properties provided")
 
     if "name" in data:
+        if not isinstance(data["name"],
+                          str) or len(data["name"]) > MAX_NAME_LENGTH:
+            raise httpErrors.BadRequest("Invalid benchmark name")
         update = {"name": data["name"]}
     elif "sharedProjects" in data:
         update = {
@@ -335,6 +342,24 @@ def post():
     if user is None or user["user_type"] == "admin":
         raise httpErrors.Forbidden()
 
+    if not isinstance(data.get("name"), str) or len(data["name"]) > MAX_NAME_LENGTH:
+        raise httpErrors.BadRequest("Invalid benchmark name")
+
+    # the configuration must be accessible for the user
+    if get_user_configurations(data["configId"]) is None:
+        raise httpErrors.NotFound("Configuration not found")
+
+    variables = data["variables"] if "variables" in data else []
+    for variable in variables:
+        if not isinstance(variable, dict) or not isinstance(
+                variable.get("key", ""), str) or not all(
+                    isinstance(v, str) for v in variable.get("selected", [])):
+            raise httpErrors.BadRequest("Invalid variables")
+        if len(variable.get("key", "")) and not VALID_VARIABLE_KEY.match(
+                variable["key"]):
+            raise httpErrors.BadRequest(
+                f"Invalid variable name '{variable['key']}'")
+
     response = rpcClient.submit_benchmark({
         "issuer":
         user["user_name"],
@@ -343,7 +368,7 @@ def post():
         "configId":
         data["configId"],
         "variables":
-        data["variables"] if "variables" in data else [],
+        variables,
         "sharedProjects":
         data["sharedProjects"] if "sharedProjects" in data else [],
     })
