@@ -49,6 +49,7 @@ This release contains many breaking changes and improvements. Please refer to th
 ### Security
 
 - hardened job submission
+- tightened login and token handling
 
 ## v1.3.0 - 2026-05-08
 

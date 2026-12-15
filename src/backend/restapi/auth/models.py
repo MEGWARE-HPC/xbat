@@ -119,6 +119,12 @@ class User():
             **filter_dict(user, ["whitelisted"]))
 
     @staticmethod
+    def load_user_by_id(_id):
+        user = db.getOne("users", {"_id": _id})
+        return None if user is None else User(
+            **filter_dict(user, ["whitelisted"]))
+
+    @staticmethod
     def load_user_by_uid(uid):
         user = db.getOne("users", {"uidnumber": str(uid)})
         return None if user is None else User(
@@ -312,7 +318,7 @@ class Token():
     def revoke(self):
         # do not revoke token of demo accounts as this would lead to a logout of all users
         if app.config["DEMO_MODE"]:
-            user = User.load_user(self.user_id)
+            user = User.load_user_by_id(self.user_id)
             if user and user.user_type == "demo":
                 return
 

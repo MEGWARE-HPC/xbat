@@ -1,3 +1,4 @@
+import re
 import pam
 from authlib.integrations.flask_oauth2 import AuthorizationServer
 from authlib.oauth2.rfc6749 import grants
@@ -19,6 +20,14 @@ ldap = LDAPConnection()
 db = MongoDB()
 rpcClient = XbatCtldRpcClient()
 
+DAEMON_CLIENT_ID = "xbatd"
+VALID_USERNAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$")
+
+
+def get_user_scopes(user):
+    """Scopes are always derived from the current role of the user."""
+    return list(app.config["security_roles"].get(user.user_type, []))
+
 
 def get_tokeninfo(access_token):
     """
@@ -31,7 +40,18 @@ def get_tokeninfo(access_token):
     token = Token.load_token(access_token=access_token)
     if not token or not token.is_access_token_active():
         return None
-    return {"scopes": token.scope, "client_id": token.client_id}
+
+    scopes = token.scope
+
+    if token.user_id:
+        user = User.load_user_by_id(token.user_id)
+        if user is None or not user.is_active():
+            return None
+        scopes = get_user_scopes(user)
+    elif token.client_id != DAEMON_CLIENT_ID:
+        return None
+
+    return {"scopes": scopes, "client_id": token.client_id}
 
 
 class CustomRevocationEndpoint(RevocationEndpoint):
@@ -56,7 +76,8 @@ class PasswordGrant(grants.ResourceOwnerPasswordCredentialsGrant):
 
     def authenticate_user(self, username, password):
         user = User.load_user(username)
-        if user is not None and user.check_password(password):
+        if user is not None and user.is_active() and user.check_password(
+                password):
             user.last_login = get_current_datetime()
             user.update()
             return user
@@ -70,12 +91,27 @@ def validate_client(client_id):
     Will insert and update users and register client if not present.
     """
 
-    if client_id == "xbatd":
+    form = request.form.to_dict()
+    grant_type = form.get("grant_type")
+
+    # the daemon client must only be used with its own credentials
+    if client_id == DAEMON_CLIENT_ID:
+        if grant_type != "client_credentials":
+            raise httpErrors.OAuthLoginError()
         return True
 
-    form = request.form.to_dict()
-    username = form["username"]
-    password = form["password"]
+    if grant_type != "password":
+        raise httpErrors.OAuthLoginError()
+
+    username = form.get("username") or ""
+    password = form.get("password") or ""
+
+    if not VALID_USERNAME.match(username) or not len(password):
+        raise httpErrors.OAuthLoginError()
+
+    # users may only request tokens for their own clients
+    if client_id not in (f"wf_{username}", username):
+        raise httpErrors.OAuthLoginError()
 
     user = User.load_user(username)
 
@@ -143,6 +179,10 @@ def validate_client(client_id):
                         uidnumber=uid,
                         gidnumber=gid,
                         homedirectory=homedirectory)
+            if not user.is_active():
+                app.logger.warning("Rejected login request of user '%s'",
+                                   username)
+                raise httpErrors.OAuthLoginError()
             if user.insert() is None:
                 app.logger.error("Could not create new user '%s' in database",
                                  username)
@@ -162,9 +202,7 @@ def validate_client(client_id):
             raise httpErrors.InternalServerError()
 
     # create separate clients for frontend and swagger
-    client_ids = [form["client_id"]]
-    if form["client_id"].startswith("wf_"):
-        client_ids.append(form["client_id"][3:])
+    client_ids = [f"wf_{username}", username]
 
     for client_id in client_ids:
         client = Client.load_client(client_id)
@@ -173,8 +211,7 @@ def validate_client(client_id):
                              client_id, user.user_name)
             client = Client(client_id=client_id,
                             name=user.user_name,
-                            default_scopes=" ".join(
-                                app.config["security_roles"]["user"]))
+                            default_scopes=" ".join(get_user_scopes(user)))
 
             if client.insert() is None:
                 app.logger.error(
@@ -210,10 +247,18 @@ def save_token(token_data, request):
 
     if request.user is None and request.client is None: return
 
+    if request.user:
+        scope = " ".join(get_user_scopes(request.user))
+    elif request.client.client_id == DAEMON_CLIENT_ID:
+        scope = request.client.default_scopes
+    else:
+        return
+
     Token(client_id=request.client.client_id,
           user_id=request.user.get_user_id() if request.user else None,
-          **token_data,
-          scope=request.client.default_scopes).insert()
+          **{
+              **token_data, "scope": scope
+          }).insert()
 
 
 app.config['OAUTH2_TOKEN_EXPIRES_IN'] = {

@@ -11,7 +11,7 @@ import logging
 import logging.config
 import logging.handlers
 import os
-import secrets
+import hashlib
 from pathlib import Path
 
 from shared.helpers import overwrite_log_level, get_service_configuration
@@ -68,8 +68,11 @@ def configure():
         service_configuration["demo"]["enabled"] == "true"
         if "demo" in service_configuration
         and "enabled" in service_configuration["demo"] else False,
+        # must be identical for all workers, derive from a configured secret if not provided
         "SECRET_KEY":
-        os.getenv('FLASK_SECRET_KEY', secrets.token_hex(16))
+        os.getenv('FLASK_SECRET_KEY') or hashlib.sha256(
+            ("xbat-session:" +
+             service_configuration["mongodb"]["password"]).encode()).hexdigest()
     }
 
     flask_app.config.update(**settings)

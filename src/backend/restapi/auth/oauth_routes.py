@@ -1,4 +1,5 @@
 import functools
+import hmac
 from .models import User
 from werkzeug.security import gen_salt
 from flask import request, render_template, session, Blueprint, current_app as app
@@ -40,6 +41,10 @@ def authorize():
             request.authorization["password"]):
         raise httpErrors.Unauthorized()
 
+    # users may only authorize their own client
+    if request.values.get("client_id") != user.user_name:
+        raise httpErrors.Forbidden()
+
     if request.method == "GET":
 
         if not request.args.get("client_id"):
@@ -70,6 +75,11 @@ def authorize():
         app.logger.debug("Client '%s' asking for authorization", client_id)
         return render_template("client_authorize.html", **data)
 
+    expected = session.pop("_csrf", None)
+    provided = request.form.get("_csrf") or ""
+    if not expected or not hmac.compare_digest(expected, provided):
+        raise httpErrors.BadRequest()
+
     return authorization.create_authorization_response(grant_user=user)
 
 
@@ -83,10 +93,13 @@ def tokeninfo():
     """Get allowed scopes for token"""
     try:
         _, access_token = request.headers["Authorization"].split()
-    except KeyError:
+    except (KeyError, ValueError):
         access_token = ""
 
-    return get_tokeninfo(access_token)
+    info = get_tokeninfo(access_token)
+    if info is None:
+        raise httpErrors.OAuthTokenNotFound()
+    return info
 
 
 @bp.route('/revoke', methods=['POST'])
