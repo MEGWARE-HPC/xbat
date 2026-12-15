@@ -55,6 +55,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - restricted contents of benchmark import, export and database backup
 - access checks for job output, measurements and job listings
 - job files in the home directory are now accessed with the permissions of the user
+- names and labels are rendered as plain text in the UI
 
 ## v1.3.0 - 2026-05-08
 

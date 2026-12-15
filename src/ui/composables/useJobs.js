@@ -48,11 +48,10 @@ export const useJobs = ({
                 items.push({
                     title: `Job ID ${jobId}`,
                     value: jobId,
-                    subtitle: `#${b.runNr} ${
-                        b.name
-                    } - <span class='font-italic'>${
-                        job.configuration?.jobscript?.variantName || "default"
-                    }</span> [iteration ${job.iteration ?? 0}]`,
+                    subtitle: `#${b.runNr} ${b.name} - `,
+                    variant:
+                        job.configuration?.jobscript?.variantName || "default",
+                    iteration: job.iteration ?? 0,
                     runNr: b.runNr,
                     state: jobState.value,
                     stateColor: jobState.color,
