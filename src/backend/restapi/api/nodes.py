@@ -1,8 +1,13 @@
+import re
 from flask import request
+from shared import httpErrors
 from shared.mongodb import MongoDB
 from shared.date import get_current_timestamp, unix_ts_to_datetime_str
 
 db = MongoDB()
+
+VALID_HASH = re.compile(r"^[A-Za-z0-9]{1,128}$")
+NODE_FIELDS = ("benchmarks", "bios", "cpu", "gpu", "memory", "os", "system")
 
 
 def get_all(node_hashes=[]):
@@ -31,7 +36,13 @@ def register(node_hash: str):
     :param node_hash: hash of node information.
     :return: hashes with their corresponding node information
     """
-    data = request.get_json()
+    body = request.get_json()
+
+    if not VALID_HASH.match(node_hash) or not isinstance(body, dict):
+        raise httpErrors.BadRequest("Invalid node data")
+
+    # only known fields are stored
+    data = {k: v for k, v in body.items() if k in NODE_FIELDS}
 
     data["hash"] = node_hash
     data["lastUpdate"] = get_current_timestamp()

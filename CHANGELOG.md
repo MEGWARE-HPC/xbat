@@ -63,6 +63,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - xbat refuses to start while default credentials from xbat.conf are in use
 - tightened CORS policy of the REST API
 - cached results are verified before use
+- stricter validation of job and node registration data
 
 ## v1.3.0 - 2026-05-08
 

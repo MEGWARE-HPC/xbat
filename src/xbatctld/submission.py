@@ -159,6 +159,15 @@ def _prepare_permutations(benchmarkId, output_path, log_path):
     return permutations
 
 
+def _valid_homedirectory(homedirectory):
+    """Home directory must be a normalized absolute path."""
+    if not isinstance(homedirectory, str) or not ("home" in homedirectory):
+        return False
+    path = Path(homedirectory)
+    return path.is_absolute() and ".." not in path.parts and not any(
+        c in homedirectory for c in "\n\r\0")
+
+
 def create_benchmark_record(data):
     """
     Creates a benchmark record in the database and validates user data.
@@ -195,8 +204,8 @@ def create_benchmark_record(data):
         if user is None or not {
                 "uidnumber", "gidnumber", "homedirectory"
         } <= user.keys() or not user["uidnumber"] or not user[
-                "gidnumber"] or not user["homedirectory"] or not (
-                    "home" in user["homedirectory"]):
+                "gidnumber"] or not _valid_homedirectory(
+                    user["homedirectory"]):
             # Mark benchmark as failed before raising
             db.updateOne("benchmarks", {"_id": ObjectId(benchmarkId)}, {
                 "$set": {

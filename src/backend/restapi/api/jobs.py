@@ -1,3 +1,4 @@
+import re
 import numpy as np
 from filelock import FileLock
 from flask import request, current_app as app
@@ -12,6 +13,9 @@ from backend.restapi.api.nodes import get_all as get_node_by_hash
 BENCHMARKING_WINDOW = 900  # 15 minutes
 
 db = MongoDB()
+
+VALID_HOSTNAME = re.compile(r"^[A-Za-z0-9_-]{1,255}$")
+VALID_HASH = re.compile(r"^[A-Za-z0-9]{1,128}$")
 
 register_lock = FileLock("/tmp/register-jobs.lock")
 
@@ -205,8 +209,14 @@ def register(jobId):
     hash_missing = False
 
     data = request.get_json()
-    node_hash = data["hash"]
-    hostname = data["hostname"]
+    node_hash = data.get("hash")
+    hostname = data.get("hostname")
+
+    # hostname is used as a document key and must be a plain short hostname
+    if not isinstance(hostname, str) or not VALID_HOSTNAME.match(
+            hostname) or not isinstance(
+                node_hash, str) or not VALID_HASH.match(node_hash):
+        raise httpErrors.BadRequest("Invalid hostname or hash")
 
     with register_lock:
         job = db.getOne("jobs", {"jobId": jobId})
