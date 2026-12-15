@@ -64,6 +64,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - tightened CORS policy of the REST API
 - cached results are verified before use
 - stricter validation of job and node registration data
+- xbatd uses a dedicated home directory and restricts access to its files
 
 ## v1.3.0 - 2026-05-08
 
