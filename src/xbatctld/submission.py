@@ -1,16 +1,15 @@
 import itertools
 import logging
-import os
 import traceback
 from bson.objectid import ObjectId
 from pathlib import Path
 from shared import exc
 from shared.mongodb import MongoDB
 from shared.helpers import convert_jobscript_to_v0160
-from shared.files import read_file_to_str, write_to_file, dir_permissions_match
+from shared.files import read_file_to_str
 from xbatctld.paths import get_xbat_directories
 from xbatctld.slurm import SlurmConnector
-from xbatctld.users import dir_owned_by_user
+from xbatctld import userfs
 
 logger = logging.getLogger("xbatctld")
 db = MongoDB()
@@ -290,22 +289,11 @@ def submit(benchmarkId, user):
 
     required_directories = list(directories["internal"].values())
 
-    # TODO check if su - <user> mkdir <dir> would be a better option (and how to allow exist_ok in bash without potentially creating missing parent directories)
-    # ensure all directories are present and have the correct permissions
+    # all directories are created with the permissions of the user
     for d in required_directories:
-        if not d.is_dir():
-            logger.debug("Creating directory '%s'", str(d))
-            d.mkdir(
-                exist_ok=True
-            )  # exist_ok in case two simoultaneous submissions try to create the same directory
-        if not dir_owned_by_user(d, username, uid, gid):
-            logger.debug("Changing owner of '%s' to '%s", str(d), username)
-            os.chown(d, uid, gid)
-
-        if not dir_permissions_match(d, DIRECTORY_PERMISSIONS):
-            logger.debug("Changing permissions of '%s' to '%s", str(d),
-                         oct(DIRECTORY_PERMISSIONS))
-            os.chmod(d, DIRECTORY_PERMISSIONS)
+        if not userfs.make_directory(d, uid, gid, DIRECTORY_PERMISSIONS):
+            logger.error("Could not prepare directory '%s'", str(d))
+            raise exc.SetupError("Could not prepare job directories")
 
     # generate permutations (from variants and iterations)
     permutations = _prepare_permutations(benchmarkId,
@@ -320,9 +308,9 @@ def submit(benchmarkId, user):
         jobscript_internal = directories["internal"][
             "jobscripts"] / jobscript_name
 
-        write_to_file(jobscript_internal, perm["jobscriptFile"])
-        os.chmod(jobscript_internal, FILE_PERMISSIONS_EXECUTABLE)
-        os.chown(jobscript_internal, uid, gid)
+        if not userfs.write_file(jobscript_internal, perm["jobscriptFile"],
+                                 uid, gid, FILE_PERMISSIONS_EXECUTABLE):
+            raise exc.SetupError("Could not write job script")
 
         jobId = SlurmConnector.submit(username, jobscript_external, homedir,
                                       perm["configuration"]["jobscript"],

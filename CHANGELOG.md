@@ -53,6 +53,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - stricter permission checks for user, project and settings management
 - restricted contents of benchmark import, export and database backup
 - access checks for job output, measurements and job listings
+- job files in the home directory are now accessed with the permissions of the user
 
 ## v1.3.0 - 2026-05-08
 
