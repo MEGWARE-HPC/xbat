@@ -2,6 +2,8 @@ import logging
 import os
 import redis
 import pickle
+import hmac
+import hashlib
 from flask import current_app as app
 from shared.helpers import format_error
 from shared.configuration import get_logger
@@ -9,6 +11,7 @@ from shared.configuration import get_logger
 logger = logging.getLogger(get_logger())
 
 EXPIRE_TIME = 60 * 60 * 24 * 7  # one week (seconds)
+SIGNATURE_LENGTH = 32
 
 
 class Valkey():
@@ -16,6 +19,7 @@ class Valkey():
     conninfo = ""
     pool_name = ""
     pool_instance = 0
+    signing_key = None
 
     def __init__(self):
         pass
@@ -47,6 +51,31 @@ class Valkey():
         if self.connection_pool is not None:
             self.connection_pool.close()
 
+    def _get_signing_key(self):
+        # derived from a secret only known to xbat services
+        if self.signing_key is None:
+            with app.app_context():
+                secret = app.config["CONFIG"]["mongodb"]["password"]
+            self.signing_key = hashlib.sha256(
+                ("xbat-cache:" + secret).encode()).digest()
+        return self.signing_key
+
+    def _sign(self, payload):
+        signature = hmac.new(self._get_signing_key(), payload,
+                             hashlib.sha256).digest()
+        return signature + payload
+
+    def _verify(self, data):
+        """Returns payload if it was stored by xbat, otherwise None. Entries are only deserialized after verification."""
+        if data is None or len(data) <= SIGNATURE_LENGTH:
+            return None
+        signature, payload = data[:SIGNATURE_LENGTH], data[SIGNATURE_LENGTH:]
+        expected = hmac.new(self._get_signing_key(), payload,
+                            hashlib.sha256).digest()
+        if not hmac.compare_digest(signature, expected):
+            return None
+        return payload
+
     def _execute(self, operation, key, value=None):
         if self.connection_pool is None:
             if not self.connect():
@@ -59,12 +88,12 @@ class Valkey():
                 f"[valkey {operation}] {key} on pool {self.pool_name}")
             with redis.Redis(connection_pool=self.connection_pool) as client:
                 if operation == "get":
-                    result = client.get(key)
+                    result = self._verify(client.get(key))
                     if result is not None:
                         result = pickle.loads(result)
                 elif operation == "set":
                     result = client.set(key,
-                                        pickle.dumps(value),
+                                        self._sign(pickle.dumps(value)),
                                         ex=EXPIRE_TIME)
 
         except (redis.exceptions.RedisError) as e:
