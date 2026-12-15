@@ -74,6 +74,9 @@ class User():
         return result.acknowledged
 
     def check_password(self, password):
+        if not password:
+            return False
+
         if self.password and (self.user_type == "admin" or
                               (app.config["DEMO_MODE"]
                                and self.user_type == "demo")):

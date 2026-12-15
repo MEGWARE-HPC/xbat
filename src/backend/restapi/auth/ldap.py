@@ -1,4 +1,5 @@
 import ldap
+import ldap.dn
 import logging
 from flask import current_app as app
 
@@ -12,7 +13,7 @@ def _get_dn(user):
     # fallback in case configuration is not updated to contain user_identifier
     user_identifier = config[
         'user_identifier'] if 'user_identifier' in config else 'cn'
-    return f"{user_identifier}={user},{config['basedn']}"
+    return f"{user_identifier}={ldap.dn.escape_dn_chars(user)},{config['basedn']}"
 
 
 class LDAPConnector(object):
@@ -51,6 +52,10 @@ class LDAPConnection(object):
 
     @classmethod
     def auth_user(cls, user, password):
+        # an empty password would result in an unauthenticated bind which succeeds on some servers
+        if not user or not password:
+            return False
+
         with LDAPConnector() as client:
             if client is None: return False
             try:

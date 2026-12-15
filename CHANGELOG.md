@@ -56,6 +56,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - access checks for job output, measurements and job listings
 - job files in the home directory are now accessed with the permissions of the user
 - names and labels are rendered as plain text in the UI
+- stricter credential validation for external authentication providers (IPA certificate verification is now enabled by default for new installations)
 
 ## v1.3.0 - 2026-05-08
 
