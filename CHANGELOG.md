@@ -46,6 +46,10 @@ This release contains many breaking changes and improvements. Please refer to th
 - potential stale data and race conditions during asynchronous job data loading (#187)
 - multi-job statistics CSV exports to correctly include data from all selected jobs (#189)
 
+### Security
+
+- hardened job submission
+
 ## v1.3.0 - 2026-05-08
 
 ### Added

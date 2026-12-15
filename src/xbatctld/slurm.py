@@ -3,6 +3,7 @@ import datetime
 import logging
 import json
 import re
+import shlex
 from pathlib import Path
 from xbatctld.pipe import execute_on_host
 from shared import configuration as app_configuration, exc
@@ -17,6 +18,12 @@ TESTDATA_PATH = Path(__file__).parent.resolve() / "testdata"
 REFRESH_TIMER = 30
 
 lock = threading.Lock()
+
+VALID_USERNAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$")
+VALID_NODELIST = re.compile(r"^[A-Za-z0-9_.,\[\]-]+$")
+VALID_VARIABLE_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# control characters are never valid, a comma would split the --export list
+INVALID_VARIABLE_VALUE = re.compile(r"[\x00-\x1f\x7f,]")
 
 
 def use_testdata():
@@ -150,7 +157,7 @@ class SlurmConnector(object, metaclass=Singleton):
         if use_testdata():
             return
 
-        [ret, output] = execute_on_host(f"scontrol show job {job_id} --json")
+        [ret, output] = execute_on_host(f"scontrol show job {int(job_id)} --json")
         if ret != 0:
             logger.error("[%s] Error calling scontrol show job %s", ret,
                          output)
@@ -327,7 +334,7 @@ class SlurmConnector(object, metaclass=Singleton):
             return True
 
         [ret, _] = execute_on_host("scancel {}".format(" ".join(
-            [str(i) for i in ids])))
+            [str(int(i)) for i in ids])))
         if ret != 0:
             logging.error("Could not cancel jobs %s", ids)
             return False
@@ -346,25 +353,39 @@ class SlurmConnector(object, metaclass=Singleton):
                variables={}):
         """Class method to submit job to Slurm and return the job ID."""
 
-        exports = ""
-        for key in variables:
-            if len(exports):
-                exports += ","
-            exports += "{}={}".format(key, variables[key])
+        if not VALID_USERNAME.match(str(username)):
+            raise exc.SubmissionError("Submission of job failed - invalid user")
 
-        command = "sbatch --constraint xbat --chdir={} --exclusive --wait-all-nodes=1".format(
-            homedir)
+        nodelist = configuration.get("nodelist") or ""
+        if len(nodelist) and not VALID_NODELIST.match(nodelist):
+            raise exc.SubmissionError(
+                "Submission of job failed - invalid nodelist")
+
+        exports = []
+        for key, value in variables.items():
+            value = str(value)
+            if not VALID_VARIABLE_KEY.match(str(key)) or INVALID_VARIABLE_VALUE.search(
+                    value):
+                raise exc.SubmissionError(
+                    f"Submission of job failed - invalid variable '{key}'")
+            exports.append("{}={}".format(key, value))
+
+        args = [
+            "sbatch", "--constraint", "xbat", "--chdir={}".format(homedir),
+            "--exclusive", "--wait-all-nodes=1"
+        ]
 
         if len(exports):
-            command += " --export={}".format(exports)
+            args.append("--export={}".format(",".join(exports)))
 
-        if ("nodelist" in configuration and len(configuration["nodelist"])):
-            command += " --nodelist={}".format(configuration["nodelist"])
+        if len(nodelist):
+            args.append("--nodelist={}".format(nodelist))
 
-        command += " {}".format(jobscript_path)
+        args.append(str(jobscript_path))
 
-        # TODO move wrapping to execute_on_host
-        user_wrapped_command = 'su - {} -c "{}"'.format(username, command)
+        # quote every argument for the user's shell and the whole command for the host's shell
+        user_wrapped_command = "su - {} -c {}".format(
+            shlex.quote(str(username)), shlex.quote(shlex.join(args)))
 
         [ret, output] = execute_on_host(user_wrapped_command)
         if ret != 0:

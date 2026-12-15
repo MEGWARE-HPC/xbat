@@ -131,10 +131,20 @@ def execute_on_host(command):
         pool.free_pipe(pipe)
         return (-1, "")
 
-    fullCommand = "echo '{};{}' > {}".format(ident, command, pipe)
+    # a command must be a single line as the host reads the pipe line by line
+    if "\n" in command or "\r" in command or "\0" in command:
+        logger.error("Rejected invalid command for host")
+        pool.free_pipe(pipe)
+        return (-1, "")
+
     try:
-        subprocess.call(fullCommand, shell=True, timeout=PIPE_TIMEOUT)
-        logger.debug("Sending command to host: %s ", fullCommand)
+        # pass the line as an argument instead of interpolating it into a shell string
+        subprocess.call(
+            ["/bin/sh", "-c", 'printf "%s\\n" "$1" > "$2"', "sh",
+             "{};{}".format(ident, command),
+             str(pipe)],
+            timeout=PIPE_TIMEOUT)
+        logger.debug("Sent command to host: %s ", command)
     except subprocess.TimeoutExpired:
         logger.error("Pipe timeout for command '%s'", command)
         remove_file(fileList)
