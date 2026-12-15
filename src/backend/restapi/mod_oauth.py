@@ -162,7 +162,7 @@ def validate_client(client_id):
         raise httpErrors.OAuthLoginError()
 
     uid = get_entry_string(user_info["uidnumber"])
-    gid = get_entry_string(user_info["uidnumber"])
+    gid = get_entry_string(user_info["gidnumber"])
     homedirectory = get_entry_string(user_info["homedirectory"])
 
     if user is None:
@@ -196,6 +196,7 @@ def validate_client(client_id):
     else:
         # always set homedirectory in case it changed
         user.homedirectory = homedirectory
+        user.gidnumber = gid
         if not user.update():
             app.logger.error("Could not update user '%s' in database",
                              username)
