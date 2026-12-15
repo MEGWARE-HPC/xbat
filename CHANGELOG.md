@@ -61,6 +61,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - repeated failed logins are temporarily rejected
 - generated configuration files are no longer world-readable
 - xbat refuses to start while default credentials from xbat.conf are in use
+- tightened CORS policy of the REST API
 
 ## v1.3.0 - 2026-05-08
 

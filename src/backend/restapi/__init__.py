@@ -44,7 +44,8 @@ app.add_middleware(
     CORSMiddleware,
     position=MiddlewarePosition.BEFORE_EXCEPTION,
     allow_origins=["*"],
-    allow_credentials=True,
+    # authentication is based on the Authorization header only, credentials must never be shared across origins
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -88,12 +89,7 @@ def create_app():
 
         @flask_app.after_request
         def after_request(response):
-            # Add CORS headers for access from different domain
-            response.headers.add("Access-Control-Allow-Origin", "*")
-            response.headers.add("Access-Control-Allow-Headers",
-                                 "Content-Type,Authorization")
-            response.headers.add("Access-Control-Allow-Methods",
-                                 "GET,PUT,POST,PATCH,DELETE,OPTIONS")
+            # CORS headers are set by the CORS middleware
             if response.status_code == 204 and response.headers['Content-Type']:
                 response.headers.pop("Content-Type", None)
                 response.headers.pop("Content-Length", None)
