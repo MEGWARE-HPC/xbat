@@ -26,7 +26,6 @@ services:
             - /etc/xbat/xbat.conf:/etc/xbat/xbat.conf:ro
             - /etc/localtime:/etc/localtime:ro
             - /var/log/xbat/:/var/log/xbat/
-            - /run/xbat/:/run/xbat/
             #### for PAM authentication  ####
             - /var/lib/sss/pipes/:/var/lib/sss/pipes/
             - /etc/pam.d/:/etc/pam.d/:ro
