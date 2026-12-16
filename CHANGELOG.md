@@ -48,6 +48,8 @@ This release contains many breaking changes and improvements. Please refer to th
 - multi-job statistics CSV exports to correctly include data from all selected jobs (#189)
 - delayed graph initialization for pending jobs (#273)
 - xbatd hanging during log rotation due to a known Boost.Log issue (#275)
+- corrected LIKWID SI/IEC scaling for memory bandwidth, data volume, and system benchmarks (#248)
+- unified measurement units across graphs, statistics, Roofline ceilings, and CSV export (#248)
 
 ## v1.3.0 - 2026-05-08
 

@@ -1375,6 +1375,10 @@ components:
       properties:
         hash:
           type: string
+        benchmarkVersion:
+          type: integer
+          minimum: 0
+          description: Version of the stored benchmark format
         benchmarks:
           type: object
         bios:
@@ -1397,6 +1401,10 @@ components:
     NodeRegister:
       description: Node registration data
       properties:
+        benchmarkVersion:
+          type: integer
+          minimum: 1
+          description: Version of the generated benchmark format
         benchmarks:
           type: object
         bios:
