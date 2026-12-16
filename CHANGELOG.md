@@ -49,6 +49,8 @@ This release contains many breaking changes and improvements. Please refer to th
 - delayed graph initialization for pending jobs (#273)
 - xbatd hanging during log rotation due to a known Boost.Log issue (#275)
 - group id of users not being stored correctly
+- corrected LIKWID SI/IEC scaling for memory bandwidth, data volume, and system benchmarks (#248)
+- unified measurement units across graphs, statistics, Roofline ceilings, and CSV export (#248)
 
 ### Security
 
