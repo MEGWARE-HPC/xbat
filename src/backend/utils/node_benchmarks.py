@@ -1,5 +1,6 @@
 import math
 
+# Only assigned to invalid stored versions; missing versions are legacy.
 UNKNOWN_BENCHMARK_VERSION = 0
 LEGACY_BENCHMARK_VERSION = 1
 BENCHMARK_VERSION = 2
@@ -39,7 +40,9 @@ def normalize_node_benchmarks(node):
     Never persist this view or feed it back into this conversion. Repeated
     reads of the raw document are non-mutating and give the same result.
     """
-    version = node.get("benchmarkVersion", UNKNOWN_BENCHMARK_VERSION)
+    # Documents without a version were written by xbatd before the benchmark
+    # format was versioned (binary MiB/s bandwidths).
+    version = node.get("benchmarkVersion", LEGACY_BENCHMARK_VERSION)
 
     if type(version) is not int or version < 0:
         version = UNKNOWN_BENCHMARK_VERSION
