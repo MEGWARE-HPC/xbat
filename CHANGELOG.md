@@ -68,6 +68,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - reduced database permissions of xbatd
 - xbatd configuration and logs are only accessible by root
 - Resolve the identity of users on the host for file access
+- Keep concurrent changes of user records on login
 
 ## v1.3.0 - 2026-05-08
 

@@ -99,7 +99,7 @@ class PasswordGrant(grants.ResourceOwnerPasswordCredentialsGrant):
         if user is not None and user.is_active() and user.check_password(
                 password):
             user.last_login = get_current_datetime()
-            user.update()
+            user.update("last_login")
             return user
         record_failed_login(str(username)[:64])
         raise httpErrors.OAuthLoginGrantError()
@@ -221,10 +221,18 @@ def validate_client(client_id):
                 "A user with this UID already exists but under a different username. Please log in using the exact same username as your first login. If you're unsure, contact your system administrator."
             )
     else:
-        # always set homedirectory in case it changed
-        user.homedirectory = homedirectory
+        # identity may have changed in the external authentication system
+        if str(user.uidnumber) != str(uid):
+            user_by_uid = User.load_user_by_uid(uid)
+            if user_by_uid is not None and user_by_uid.user_name != user.user_name:
+                app.logger.error(
+                    "UID '%s' of user '%s' is already assigned to '%s'", uid,
+                    username, user_by_uid.user_name)
+                raise httpErrors.OAuthLoginError()
+        user.uidnumber = uid
         user.gidnumber = gid
-        if not user.update():
+        user.homedirectory = homedirectory
+        if not user.update("uidnumber", "gidnumber", "homedirectory"):
             app.logger.error("Could not update user '%s' in database",
                              username)
             raise httpErrors.InternalServerError()

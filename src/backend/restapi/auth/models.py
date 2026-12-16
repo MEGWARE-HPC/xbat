@@ -67,11 +67,20 @@ class User():
             return result.inserted_id
         return None
 
-    def update(self):
-        result = db.replaceOne(
-            "users", {"_id": self._id},
-            filter_dict(self.__dict__, ["_id", "whitelisted"]))
-        return result.acknowledged
+    def update(self, *fields):
+        """
+        Persists the specified fields only.
+
+        Other fields are left untouched to not revert changes made in the meantime (e.g. role or block status).
+        """
+        changes = {
+            f: getattr(self, f)
+            for f in fields if f not in ("_id", "whitelisted")
+        }
+        if not changes:
+            return False
+        return db.updateOne("users", {"_id": self._id},
+                            {"$set": changes}) is not None
 
     def check_password(self, password):
         if not password:
@@ -85,7 +94,7 @@ class User():
                 if old_sha1_check(password, self.password):
                     new_hash = encrypt_pw(password)
                     self.password = new_hash
-                    self.update()
+                    self.update("password")
                     return True
                 return False
             # bcrypt is already in use, verify as usual
