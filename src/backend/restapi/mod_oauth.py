@@ -42,11 +42,14 @@ def record_failed_login(username):
 
 DAEMON_CLIENT_ID = "xbatd"
 VALID_USERNAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$")
+# resolved at import time: get_tokeninfo runs in the connexion security middleware,
+# which is outside of the flask application context
+SECURITY_ROLES = app.config["security_roles"]
 
 
 def get_user_scopes(user):
     """Scopes are always derived from the current role of the user."""
-    return list(app.config["security_roles"].get(user.user_type, []))
+    return list(SECURITY_ROLES.get(user.user_type, []))
 
 
 def get_tokeninfo(access_token):
