@@ -1,8 +1,9 @@
 import re
 from flask import request
+from backend.utils.node_benchmarks import normalize_node_benchmarks
 from shared import httpErrors
-from shared.mongodb import MongoDB
 from shared.date import get_current_timestamp, unix_ts_to_datetime_str
+from shared.mongodb import MongoDB
 
 db = MongoDB()
 
@@ -26,7 +27,10 @@ def get_all(node_hashes=[]):
     if result is None:
         return {}, 200
 
-    return {x["hash"]: x for x in result}, 200
+    return {
+        node["hash"]: normalize_node_benchmarks(node)
+        for node in result
+    }, 200
 
 
 def register(node_hash: str):
