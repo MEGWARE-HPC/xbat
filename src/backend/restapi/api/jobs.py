@@ -14,7 +14,8 @@ BENCHMARKING_WINDOW = 900  # 15 minutes
 
 db = MongoDB()
 
-VALID_HOSTNAME = re.compile(r"^[A-Za-z0-9_-]{1,255}$")
+VALID_HOSTNAME = re.compile(
+    r"^(?=.{1,255}$)[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
 VALID_HASH = re.compile(r"^[A-Za-z0-9]{1,128}$")
 
 register_lock = FileLock("/tmp/register-jobs.lock")
@@ -212,7 +213,7 @@ def register(jobId):
     node_hash = data.get("hash")
     hostname = data.get("hostname")
 
-    # hostname is used as a document key and must be a plain short hostname
+    # hostname is used as a document key and must only consist of plain labels
     if not isinstance(hostname, str) or not VALID_HOSTNAME.match(
             hostname) or not isinstance(
                 node_hash, str) or not VALID_HASH.match(node_hash):
