@@ -1,3 +1,4 @@
+import re
 import numpy as np
 from filelock import FileLock
 from flask import request, current_app as app
@@ -5,7 +6,7 @@ from shared import httpErrors
 from shared.mongodb import MongoDB
 from shared.helpers import sanitize_mongo
 from shared.date import get_current_timestamp
-from backend.restapi.access_control import check_user_permissions
+from backend.restapi.access_control import check_user_permissions, check_read_access
 from backend.restapi.user_helper import get_user_from_token, create_user_benchmark_filter
 from backend.restapi.api.nodes import get_all as get_node_by_hash
 from backend.utils.node_benchmarks import has_valid_benchmarks
@@ -13,6 +14,10 @@ from backend.utils.node_benchmarks import has_valid_benchmarks
 BENCHMARKING_WINDOW = 900  # 15 minutes
 
 db = MongoDB()
+
+VALID_HOSTNAME = re.compile(
+    r"^(?=.{1,255}$)[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
+VALID_HASH = re.compile(r"^[A-Za-z0-9]{1,128}$")
 
 register_lock = FileLock("/tmp/register-jobs.lock")
 
@@ -141,6 +146,10 @@ def patch(jobId):
         raise httpErrors.BadRequest(
             "Invalid jobId or no patchable properties provided")
 
+    if not isinstance(data["variantName"],
+                      str) or len(data["variantName"]) > 256:
+        raise httpErrors.BadRequest("Invalid variant name")
+
     result = db.updateOne(
         "jobs", {"jobId": jobId},
         {"$set": {
@@ -158,6 +167,8 @@ def get_output(jobId):
     is returned along with a status code of 200. If the output is
     :return: output with meta data
     """
+    check_read_access(jobId)
+
     result = db.getOne("outputs", {"jobId": int(jobId)}, {"_id": False})
 
     if result is None:
@@ -200,8 +211,14 @@ def register(jobId):
     hash_missing = False
 
     data = request.get_json()
-    node_hash = data["hash"]
-    hostname = data["hostname"]
+    node_hash = data.get("hash")
+    hostname = data.get("hostname")
+
+    # hostname is used as a document key and must only consist of plain labels
+    if not isinstance(hostname, str) or not VALID_HOSTNAME.match(
+            hostname) or not isinstance(
+                node_hash, str) or not VALID_HASH.match(node_hash):
+        raise httpErrors.BadRequest("Invalid hostname or hash")
 
     with register_lock:
         job = db.getOne("jobs", {"jobId": jobId})

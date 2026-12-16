@@ -67,13 +67,25 @@ class User():
             return result.inserted_id
         return None
 
-    def update(self):
-        result = db.replaceOne(
-            "users", {"_id": self._id},
-            filter_dict(self.__dict__, ["_id", "whitelisted"]))
-        return result.acknowledged
+    def update(self, *fields):
+        """
+        Persists the specified fields only.
+
+        Other fields are left untouched to not revert changes made in the meantime (e.g. role or block status).
+        """
+        changes = {
+            f: getattr(self, f)
+            for f in fields if f not in ("_id", "whitelisted")
+        }
+        if not changes:
+            return False
+        return db.updateOne("users", {"_id": self._id},
+                            {"$set": changes}) is not None
 
     def check_password(self, password):
+        if not password:
+            return False
+
         if self.password and (self.user_type == "admin" or
                               (app.config["DEMO_MODE"]
                                and self.user_type == "demo")):
@@ -82,7 +94,7 @@ class User():
                 if old_sha1_check(password, self.password):
                     new_hash = encrypt_pw(password)
                     self.password = new_hash
-                    self.update()
+                    self.update("password")
                     return True
                 return False
             # bcrypt is already in use, verify as usual
@@ -115,6 +127,12 @@ class User():
     @staticmethod
     def load_user(user_name):
         user = db.getOne("users", {"user_name": user_name})
+        return None if user is None else User(
+            **filter_dict(user, ["whitelisted"]))
+
+    @staticmethod
+    def load_user_by_id(_id):
+        user = db.getOne("users", {"_id": _id})
         return None if user is None else User(
             **filter_dict(user, ["whitelisted"]))
 
@@ -312,7 +330,7 @@ class Token():
     def revoke(self):
         # do not revoke token of demo accounts as this would lead to a logout of all users
         if app.config["DEMO_MODE"]:
-            user = User.load_user(self.user_id)
+            user = User.load_user_by_id(self.user_id)
             if user and user.user_type == "demo":
                 return
 

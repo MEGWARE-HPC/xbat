@@ -8,7 +8,9 @@ from shared.mongodb import MongoDB
 from xbatctld.slurm import SlurmConnector
 from xbatctld.paths import get_xbat_directories, HOME_MOUNT_PREFIX
 from shared.helpers import strip_first_slash
-from shared.files import read_file_to_str, parse_to_json
+from shared.files import parse_text_to_json
+from xbatctld import userfs
+from xbatctld.users import resolve_user
 from shared.date import seconds_to_time, iso8601_to_datetime, get_current_datetime, unix_ts_to_datetime
 
 JOB_STATE_INTERVAL = 30  # should not be smaller than slurm REFRESH_TIMER otherwise WATCH_MIN_ITERATIONS mechanism must be adjusted
@@ -43,13 +45,51 @@ STATES = {
 }
 
 
-def _process_job(jobId, directories, job_info):
+def _get_identity(user_name, cache):
+    """
+    Returns the identity (UID, GID, home directory) of a user as known to the host.
+
+    :param user_name: name of user
+    :param cache: lookup cache
+    :return: dictionary or None
+    """
+    if not user_name:
+        return None
+
+    if user_name not in cache:
+        cache[user_name] = resolve_user(user_name)
+
+    return cache[user_name]
+
+
+def _get_owner(user_name, cache):
+    """
+    Returns UID and GID of user as files must only be accessed with the permissions of the job owner.
+
+    :param user_name: name of user
+    :param cache: lookup cache
+    :return: tuple of UID and GID or None
+    """
+    identity = _get_identity(user_name, cache)
+    if identity is None:
+        return None
+    return (identity["uidnumber"], identity["gidnumber"])
+
+
+def _read_as_owner(path, owner):
+    if owner is None or path is None:
+        return None
+    return userfs.read_file(path, owner[0], owner[1])
+
+
+def _process_job(jobId, directories, job_info, owner):
     """
     Processes and saves available job data.
     
     :param jobId: Job ID
     :param directories: xbat directories (if not CLI benchmark)
     :param job_info: Slurm job information
+    :param owner: UID and GID of job owner
     """
 
     job = db.getOne("jobs", {"jobId": jobId})
@@ -63,8 +103,16 @@ def _process_job(jobId, directories, job_info):
         time_log_path = directories["internal"]["logs"] / "{}.time.log".format(
             jobId)
 
-        if time_log_path.is_file():
-            time = parse_to_json(time_log_path)
+        time_log = _read_as_owner(time_log_path, owner)
+
+        if time_log is not None:
+            time = parse_text_to_json(time_log)
+            # values originate from a user writable file
+            time = {
+                k: v
+                for k, v in time.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
             runtime_seconds = time["end"] - time[
                 "start"] if "start" in time and "end" in time else 0
 
@@ -115,8 +163,9 @@ def _process_job(jobId, directories, job_info):
     if not job["userJobscriptFile"]:
         jobscript_path = HOME_MOUNT_PREFIX / strip_first_slash(
             job_info["command"]) if "command" in job_info else None
-        if jobscript_path is not None and jobscript_path.is_file():
-            job["userJobscriptFile"] = read_file_to_str(jobscript_path)
+        jobscript = _read_as_owner(jobscript_path, owner)
+        if jobscript is not None:
+            job["userJobscriptFile"] = jobscript
 
     db.replaceOne("jobs", {"_id": ObjectId(job["_id"])}, job)
 
@@ -128,18 +177,17 @@ def _process_job(jobId, directories, job_info):
         output_path = directories["internal"]["outputs"] / "{}.out".format(
             jobId)
 
-        if not output_path.is_file():
-            return
+        slurm_stdout = _read_as_owner(output_path, owner)
 
-        slurm_stdout = read_file_to_str(output_path)
+        if slurm_stdout is None:
+            return
     else:
         # read Slurm output location from job_info for CLI jobs in the hope that we have access the directory from within the container
         if "standardOutput" in job_info:
             # strip leading slash as concatenation of an absolute path will ignore all previous parts
             slurm_stdout_path = HOME_MOUNT_PREFIX / strip_first_slash(
                 job_info["standardOutput"])
-            if slurm_stdout_path.is_file():
-                slurm_stdout = read_file_to_str(slurm_stdout_path)
+            slurm_stdout = _read_as_owner(slurm_stdout_path, owner)
 
         if "standardError" in job_info:
             # stderr is only saved if it differs from stdout
@@ -148,8 +196,7 @@ def _process_job(jobId, directories, job_info):
                     job_info["standardOutput"] != job_info["standardError"]):
                 slurm_stderr_path = HOME_MOUNT_PREFIX / strip_first_slash(
                     job_info["standardError"])
-                if slurm_stderr_path.is_file():
-                    slurm_stderr = read_file_to_str(slurm_stderr_path)
+                slurm_stderr = _read_as_owner(slurm_stderr_path, owner)
 
     db.replaceOne("outputs", {"jobId": jobId}, {
         "runNr": job["runNr"],
@@ -174,22 +221,21 @@ def process(runNr):
         if benchmark is None: raise exc.ProcessingError()
 
         directories = None
+        owner = None
+        owner_cache = {}
 
         if not benchmark["cli"]:
             # get user and home directory
-            user = db.getOne("users", {"user_name": benchmark["issuer"]})
+            identity = _get_identity(benchmark["issuer"], owner_cache)
 
-            if user is None:
-                raise exc.ProcessingError()
-
-            if not "homedirectory" in user or not user[
-                    "homedirectory"] or not ("home" in user["homedirectory"]):
+            if identity is None or not ("home" in identity["homedirectory"]):
                 logger.error(
-                    "Retrieving results failed - invalid home-directory for user '%s'",
+                    "Retrieving results failed - could not resolve user '%s'",
                     benchmark["issuer"])
                 raise exc.ProcessingError()
 
-            directories = get_xbat_directories(user["homedirectory"])
+            directories = get_xbat_directories(identity["homedirectory"])
+            owner = _get_owner(benchmark["issuer"], owner_cache)
 
         job_infos = {}
         remaining_jobs = benchmark["jobIds"][:]
@@ -222,9 +268,12 @@ def process(runNr):
                         })
                         initial_update_required = False
 
+                job_info = current_job_info[
+                    jobId] if jobId in current_job_info else {}
+
                 _process_job(
-                    jobId, directories, current_job_info[jobId]
-                    if jobId in current_job_info else {})
+                    jobId, directories, job_info, owner if not benchmark["cli"]
+                    else _get_owner(job_info.get("userName"), owner_cache))
 
                 if not (jobId
                         in active_jobs) and iteration >= WATCH_MIN_ITERATIONS:
@@ -243,7 +292,10 @@ def process(runNr):
         for jobId in benchmark["jobIds"]:
             if jobId in current_job_info:
                 job_infos[jobId] = current_job_info[jobId]
-                _process_job(jobId, directories, current_job_info[jobId])
+                job_info = current_job_info[jobId]
+                _process_job(
+                    jobId, directories, job_info, owner if not benchmark["cli"]
+                    else _get_owner(job_info.get("userName"), owner_cache))
 
         state = "COMPLETED"
         for jobId in benchmark["jobIds"]:

@@ -106,7 +106,7 @@ generate_config() {
             print "[general]"
             print "# [debug|info|warning|error]"
             print "log_level = info"
-            print "log_level_file = debug"
+            print "log_level_file = info"
 
             print "\n[restapi]"
             print "host=" values["restapi.host"]

@@ -68,7 +68,7 @@ private:
             value << "(";
             
             // Common fields for all measurement types
-            value << jobId << ",'" << hostname << "','" << m.level << "'";
+            value << jobId << ",'" << escapeString(hostname) << "','" << escapeString(m.level) << "'";
             
             // Type-specific fields
             if constexpr (std::is_same_v<T, CQueue::BasicMeasurement<int64_t>> || 
@@ -78,7 +78,7 @@ private:
             } else if constexpr (std::is_same_v<T, CQueue::DeviceMeasurement<int64_t>> || 
                                  std::is_same_v<T, CQueue::DeviceMeasurement<double>>) {
                 // Device measurements: (job_id, node, level, device, value, ts)
-                value << ",'" << m.device << "'," << m.value << "," << millis;
+                value << ",'" << escapeString(m.device) << "'," << m.value << "," << millis;
             } else if constexpr (std::is_same_v<T, CQueue::TopologyMeasurement<int64_t>> || 
                                  std::is_same_v<T, CQueue::TopologyMeasurement<double>>) {
                 // Topology measurements: (job_id, node, level, thread, core, numa, socket, value, ts)
@@ -92,6 +92,7 @@ private:
         
         // Execute inserts for each table
         for (const auto &[tableName, values] : table_values) {
+            if (!isValidIdentifier(tableName)) continue;
             std::ostringstream query;
             query << "INSERT INTO " << tableName << " VALUES ";
             for (size_t i = 0; i < values.size(); ++i) {
@@ -102,6 +103,31 @@ private:
             executeQuery(client, query.str());
         }
     }
+    /**
+     * @brief Escape a value for usage within a quoted SQL string
+     */
+    static std::string escapeString(const std::string &input) {
+        std::string output;
+        output.reserve(input.size());
+        for (const char c : input) {
+            if (c == '\\' || c == '\'') output.push_back('\\');
+            output.push_back(c);
+        }
+        return output;
+    }
+
+    /**
+     * @brief Check that a table name only consists of alphanumeric characters and underscores
+     */
+    static bool isValidIdentifier(const std::string &name) {
+        if (name.empty()) return false;
+        for (const char c : name) {
+            const bool valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+            if (!valid) return false;
+        }
+        return true;
+    }
+
     /**
      * @brief Execute SQL query without retry (non-blocking)
      * 
