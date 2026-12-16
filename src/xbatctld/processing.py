@@ -10,7 +10,7 @@ from xbatctld.paths import get_xbat_directories, HOME_MOUNT_PREFIX
 from shared.helpers import strip_first_slash
 from shared.files import parse_text_to_json
 from xbatctld import userfs
-from xbatctld.users import get_user_info
+from xbatctld.users import resolve_user
 from shared.date import seconds_to_time, iso8601_to_datetime, get_current_datetime, unix_ts_to_datetime
 
 JOB_STATE_INTERVAL = 30  # should not be smaller than slurm REFRESH_TIMER otherwise WATCH_MIN_ITERATIONS mechanism must be adjusted
@@ -45,6 +45,23 @@ STATES = {
 }
 
 
+def _get_identity(user_name, cache):
+    """
+    Returns the identity (UID, GID, home directory) of a user as known to the host.
+
+    :param user_name: name of user
+    :param cache: lookup cache
+    :return: dictionary or None
+    """
+    if not user_name:
+        return None
+
+    if user_name not in cache:
+        cache[user_name] = resolve_user(user_name)
+
+    return cache[user_name]
+
+
 def _get_owner(user_name, cache):
     """
     Returns UID and GID of user as files must only be accessed with the permissions of the job owner.
@@ -53,23 +70,10 @@ def _get_owner(user_name, cache):
     :param cache: lookup cache
     :return: tuple of UID and GID or None
     """
-    if not user_name:
+    identity = _get_identity(user_name, cache)
+    if identity is None:
         return None
-
-    if user_name not in cache:
-        owner = None
-        user = db.getOne("users", {"user_name": user_name})
-        if user is None or not user.get("uidnumber") or not user.get(
-                "gidnumber"):
-            user = get_user_info(user_name)
-        try:
-            if user is not None:
-                owner = (int(user["uidnumber"]), int(user["gidnumber"]))
-        except (KeyError, TypeError, ValueError):
-            owner = None
-        cache[user_name] = owner
-
-    return cache[user_name]
+    return (identity["uidnumber"], identity["gidnumber"])
 
 
 def _read_as_owner(path, owner):
@@ -222,19 +226,15 @@ def process(runNr):
 
         if not benchmark["cli"]:
             # get user and home directory
-            user = db.getOne("users", {"user_name": benchmark["issuer"]})
+            identity = _get_identity(benchmark["issuer"], owner_cache)
 
-            if user is None:
-                raise exc.ProcessingError()
-
-            if not "homedirectory" in user or not user[
-                    "homedirectory"] or not ("home" in user["homedirectory"]):
+            if identity is None or not ("home" in identity["homedirectory"]):
                 logger.error(
-                    "Retrieving results failed - invalid home-directory for user '%s'",
+                    "Retrieving results failed - could not resolve user '%s'",
                     benchmark["issuer"])
                 raise exc.ProcessingError()
 
-            directories = get_xbat_directories(user["homedirectory"])
+            directories = get_xbat_directories(identity["homedirectory"])
             owner = _get_owner(benchmark["issuer"], owner_cache)
 
         job_infos = {}

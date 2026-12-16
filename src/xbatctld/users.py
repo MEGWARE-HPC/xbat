@@ -51,6 +51,30 @@ def get_user_info(username):
     return {"uidnumber": uid, "gidnumber": gid, "homedirectory": home}
 
 
+def resolve_user(username):
+    """
+    Retrieves the current identity of a user from the host.
+
+    The host is the only trusted source for UID, GID and home directory,
+    stored user records must not be used for file system access.
+
+    :param username: name of user
+    :return: dictionary with uidnumber and gidnumber (int) and homedirectory or None
+    """
+    info = get_user_info(username)
+    if info is None:
+        return None
+    try:
+        uid = int(info["uidnumber"])
+        gid = int(info["gidnumber"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    home = info.get("homedirectory")
+    if uid <= 0 or gid < 0 or not isinstance(home, str) or not home:
+        return None
+    return {"uidnumber": uid, "gidnumber": gid, "homedirectory": home}
+
+
 def get_user_name_by_uid(uid):
     """
     Retrieves user name for given UID.

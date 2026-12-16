@@ -10,6 +10,7 @@ from shared.files import read_file_to_str
 from xbatctld.paths import get_xbat_directories
 from xbatctld.slurm import SlurmConnector
 from xbatctld import userfs
+from xbatctld.users import resolve_user
 
 logger = logging.getLogger("xbatctld")
 db = MongoDB()
@@ -201,11 +202,12 @@ def create_benchmark_record(data):
         # Validate user data
         user = db.getOne("users", {"user_name": data["issuer"]})
 
-        if user is None or not {
-                "uidnumber", "gidnumber", "homedirectory"
-        } <= user.keys() or not user["uidnumber"] or not user[
-                "gidnumber"] or not _valid_homedirectory(
-                    user["homedirectory"]):
+        # identity is always resolved on the host, never taken from the stored record
+        identity = resolve_user(
+            data["issuer"]) if user is not None else None
+
+        if identity is None or not _valid_homedirectory(
+                identity["homedirectory"]):
             # Mark benchmark as failed before raising
             db.updateOne("benchmarks", {"_id": ObjectId(benchmarkId)}, {
                 "$set": {
@@ -214,6 +216,8 @@ def create_benchmark_record(data):
                 }
             })
             raise exc.SetupError("Invalid user data")
+
+        user = {**user, **identity}
 
         logger.debug("Created benchmark %s with runNr %s", benchmarkId, runNr)
 

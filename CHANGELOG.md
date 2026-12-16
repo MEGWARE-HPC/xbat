@@ -67,6 +67,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - xbatd uses a dedicated home directory and restricts access to its files
 - reduced database permissions of xbatd
 - xbatd configuration and logs are only accessible by root
+- Resolve the identity of users on the host for file access
 
 ## v1.3.0 - 2026-05-08
 
