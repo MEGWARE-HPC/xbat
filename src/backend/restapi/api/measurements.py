@@ -387,6 +387,18 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
 
         metricEntry = metricMeta["metrics"][metric_table]
 
+        # Values that are counted once per instance on lower levels may
+        # overlap when summed up, e.g. UPI traffic is counted by both the
+        # sending and the receiving socket. levelScale corrects the
+        # aggregate on the affected levels.
+        level_scale = metricEntry.get("levelScale", {}).get(
+            level, 1) if isinstance(metricEntry, dict) else 1
+        if level_scale != 1:
+            aggregates = {
+                key: [value * level_scale for value in values]
+                for key, values in aggregates.items()
+            }
+
         raw_name = metricEntry["name"] if isinstance(
             metricEntry, dict) and "name" in metricEntry else metricEntry
 

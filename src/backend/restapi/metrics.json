@@ -103,8 +103,12 @@
         },
         "Stall Count": {
             "metrics": {
-                "likwid_cycle_stalls": "total stalls"
+                "likwid_cycle_stalls": {
+                    "name": "total stalls",
+                    "description": "stalled cycles counted while the performance group was measured (a part of each interval)"
+                }
             },
+            "unit": "cycles",
             "description": "Stalls caused by data traffic in cache hierarchy",
             "aggregation": "sum",
             "uri": "cpu#stall-count"
@@ -163,7 +167,7 @@
                     "description": "packed DP operations"
                 }
             },
-            "unit": "UOPS",
+            "unit": "UOPS/s",
             "description": "Scalar and packed operations SP/DP",
             "aggregation": "sum",
             "uri": "cpu#sse-operations"
@@ -389,7 +393,14 @@
         },
         "UPI Bandwidth": {
             "metrics": {
-                "likwid_upi_bw": "total",
+                "likwid_upi_bw": {
+                    "name": "total",
+                    "description": "Data rate over UPI links. Sockets: sent + received. Nodes and jobs: each transfer is counted once",
+                    "levelScale": {
+                        "node": 0.5,
+                        "job": 0.5
+                    }
+                },
                 "likwid_upi_r_bw": "received",
                 "likwid_upi_t_bw": "sent"
             },
@@ -401,7 +412,14 @@
         },
         "UPI Data Volume": {
             "metrics": {
-                "likwid_upi_vol": "total",
+                "likwid_upi_vol": {
+                    "name": "total",
+                    "description": "Data transferred over UPI links. Sockets: sent + received. Nodes and jobs: each transfer is counted once",
+                    "levelScale": {
+                        "node": 0.5,
+                        "job": 0.5
+                    }
+                },
                 "likwid_upi_r_vol": "received",
                 "likwid_upi_t_vol": "sent"
             },
