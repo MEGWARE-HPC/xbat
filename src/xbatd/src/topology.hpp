@@ -34,12 +34,12 @@ namespace Topology
         uint64_t l1CachePerSocket;
         uint64_t l2CachePerSocket;
         uint64_t l3CachePerSocket;
-        uint64_t cachePerSocket;
+        uint64_t cachePerSocket; // all data caches (without L1i)
         // total accross respective instances in byte across all sockets
         uint64_t l1CacheTotal;
         uint64_t l2CacheTotal;
         uint64_t l3CacheTotal;
-        uint64_t cacheTotal;
+        uint64_t cacheTotal; // all data caches (without L1i)
         std::map<uint32_t, hwThread> hwThreads;
     };
 

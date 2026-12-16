@@ -135,10 +135,10 @@ std::map<std::string, double> benchmarkSystem(Topology::cpuTopology &topology)
     if (Helper::writeToFile(BENCHMARK_STATUS_FILE_PATH, "") != 0)
         return values;
 
-    auto generateBenchmarkCommand = [](const std::string &benchmark, int threads, uint64_t sizeInBytes)
+    auto generateBenchmarkCommand = [](const std::string &benchmark, int threads, uint64_t sizeInBytes, int stride = 1)
     {
         const std::string path = "/usr/local/share/xbatd/bin/likwid-bench";
-        return path + " -t " + benchmark + " " + LikwidUnits::benchmarkWorkgroup(sizeInBytes, threads);
+        return path + " -t " + benchmark + " " + LikwidUnits::benchmarkWorkgroup(sizeInBytes, threads, stride);
     };
 
     auto benchmarkAvailable = [](std::string &available, std::string benchmark)
@@ -190,10 +190,40 @@ std::map<std::string, double> benchmarkSystem(Topology::cpuTopology &topology)
             cacheSize = topology.l2CacheTotal;
         else if (variant == "l3")
             cacheSize = topology.l3CacheTotal;
-        else if (variant == "mem" && topology.cacheTotal <= UINT64_MAX / 4)
-            /* To prevent measuring cache bandwidth workgroup size must be greater than sum of all caches per socket.
-             * Using sum * 4 as recommended by stream */
-            cacheSize = topology.cacheTotal * 4;
+        else if (variant == "mem")
+        {
+            /* The working set must be far larger than all data caches, otherwise a part of each sweep is served
+             * from the caches and the result exceeds the DRAM bandwidth. Start at the size that bounds this error
+             * and grow until the result is stable. Use one thread per physical core as SMT threads do not add
+             * memory bandwidth. */
+            const uint64_t start = LikwidUnits::memoryWorkingSet(topology.cacheTotal);
+            const long freePages = sysconf(_SC_AVPHYS_PAGES);
+            const long pageSize = sysconf(_SC_PAGESIZE);
+            const uint64_t limit = (freePages > 0 && pageSize > 0)
+                                       ? static_cast<uint64_t>(freePages) * static_cast<uint64_t>(pageSize) / 2
+                                       : 0;
+            const int stride = topology.threadsPerCore > 1 ? static_cast<int>(topology.threadsPerCore) : 1;
+            const int cores = threads / stride;
+
+            const auto result = LikwidUnits::sweepMemoryBandwidth(
+                start, limit,
+                [&](uint64_t size) -> std::optional<double>
+                {
+                    if (Helper::getCommandOutput(generateBenchmarkCommand(benchmark, cores, size, stride), output) != 0)
+                        return std::nullopt;
+                    return LikwidUnits::parseBenchmarkRate(output, "MByte/s:");
+                });
+
+            if (result.rate)
+            {
+                values["bandwidth_mem"] = *result.rate;
+                if (!result.converged)
+                    CLogging::log("Benchmark", CLogging::warning,
+                                  "DRAM bandwidth did not converge up to a working set of " +
+                                      std::to_string(result.workingSet) + " bytes; the result may be too high");
+            }
+            continue;
+        }
 
         if (cacheSize == 0)
             continue;

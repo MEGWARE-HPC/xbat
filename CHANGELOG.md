@@ -54,6 +54,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - operational intensity of the Roofline model being calculated from data volumes of a single time slot; the UI now uses the Roofline API endpoint, which additionally provides the per-node performance and a `total` statistic
 - UPI bandwidth and data volume totals counting every transfer twice on node and job level
 - unit of SSE operations (UOPS/s instead of UOPS) and missing unit and description of the stall count
+- DRAM bandwidth benchmark being inflated by cache hits; it now uses a converging working set far larger than the caches and one thread per physical core, and all nodes are benchmarked again
 
 ## v1.3.0 - 2026-05-08
 
