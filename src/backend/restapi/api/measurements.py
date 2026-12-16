@@ -18,6 +18,7 @@ from shared.files import read_file_to_dict
 from shared.helpers import dict_get_key
 from shared.measurement_units import get_base_values, select_display_unit
 from backend.restapi.valkey import Valkey
+from backend.restapi.access_control import check_read_access
 
 clickhouse = cdb.ClickHouse()
 mongodb = MongoDB()
@@ -40,6 +41,8 @@ LEVEL_MAPPING = {
 }
 
 METRIC_UNIT_CACHE_VERSION = "likwid-units-v2"
+
+VALID_NODE = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 
 
 def get_metric_tables():
@@ -255,6 +258,15 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
     """
     if not jobId or not (group in METRICS) or not (metric in METRICS[group]):
         raise httpErrors.BadRequest()
+
+    # level and node are part of the database query and must be well-formed
+    if not (level in LEVEL_MAPPING):
+        raise httpErrors.BadRequest("Invalid level")
+
+    if node and not VALID_NODE.match(node):
+        raise httpErrors.BadRequest("Invalid node")
+
+    jobId = int(jobId)
 
     # retrieve capture interval for job
     job = mongodb.getOne("jobs", {"jobId": jobId})
@@ -522,6 +534,8 @@ async def get_measurements(jobId,
     :param level: aggregation level
     :param node: node
     """
+    check_read_access(jobId)
+
     valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
 
@@ -546,6 +560,8 @@ async def export_json(jobId,
                       level="",
                       node="",
                       deciles=False):
+    check_read_access(jobId)
+
     result = await calculate_metrics(jobId, group, metric, level, node,
                                      deciles)
     if result is None: raise httpErrors.NotFound()
@@ -563,6 +579,8 @@ async def export_csv(jobId,
                      level="",
                      node="",
                      deciles=False):
+    check_read_access(jobId)
+
     if not group and not metric:
         if not level:
             # Temporarily set the level to job, if level is not given either
@@ -749,6 +767,8 @@ async def calculate_energy(jobId):
     :param jobId: ID of job
     """
 
+    check_read_access(jobId)
+
     result = {}
     energy_metrics = [
         "CPU Power", "Core Power", "DRAM Power", "FPGA Power", "GPU Power",
@@ -820,13 +840,15 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
     if not jobId and not jobIds:
         return METRICS, 200
 
+    check_read_access(jobIds if jobIds else [jobId])
+
     valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
 
     if cache is not None:
         return cache, 200
 
-    jobIds = jobIds if jobIds else [jobId]
+    jobIds = [int(j) for j in (jobIds if jobIds else [jobId])]
 
     # prevent caching of unfinished jobs
     cacheable = jobs_cacheable(jobIds)
@@ -1027,6 +1049,11 @@ async def get_roofline(jobIds=None):
                   if isinstance(ids_args, str) else [str(x) for x in ids_args])
         if s.strip()
     ]
+
+    if not all(j.isdigit() for j in job_Ids):
+        raise httpErrors.BadRequest("Invalid job id")
+
+    check_read_access(job_Ids)
 
     valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)

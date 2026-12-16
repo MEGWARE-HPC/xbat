@@ -23,7 +23,7 @@ config_contents=$(cat <<EOF
 [general]
 # [debug|info|warning|error]
 log_level = info
-log_level_file = debug
+log_level_file = info
 
 [restapi]
 host=${RESTAPI_HOST}
@@ -47,8 +47,11 @@ output_dir="$(dirname "$output_path")"
 if [[ $use_stdout -eq 1 ]]; then
   echo "$config_contents"
 else
+  # the file contains credentials
+  umask 077
   mkdir -p -m 0700 "$output_dir"
   echo "$config_contents" > "$output_path"
+  chmod 600 "$output_path"
   echo "Configuration written to $output_path"
   echo "Tip: Use --stdout to print to standard output instead."
 fi

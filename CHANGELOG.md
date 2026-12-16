@@ -48,8 +48,33 @@ This release contains many breaking changes and improvements. Please refer to th
 - multi-job statistics CSV exports to correctly include data from all selected jobs (#189)
 - delayed graph initialization for pending jobs (#273)
 - xbatd hanging during log rotation due to a known Boost.Log issue (#275)
+- group id of users not being stored correctly
 - corrected LIKWID SI/IEC scaling for memory bandwidth, data volume, and system benchmarks (#248)
 - unified measurement units across graphs, statistics, Roofline ceilings, and CSV export (#248)
+
+### Security
+
+- hardened job submission
+- tightened login and token handling
+- stricter permission checks for user, project and settings management
+- restricted contents of benchmark import, export and database backup
+- access checks for job output, measurements and job listings
+- job files in the home directory are now accessed with the permissions of the user
+- names and labels are rendered as plain text in the UI
+- stricter credential validation for external authentication providers (IPA certificate verification is now enabled by default for new installations)
+- stricter nginx routing, request limits and response headers
+- repeated failed logins are temporarily rejected
+- generated configuration files are no longer world-readable
+- xbat refuses to start while default credentials from xbat.conf are in use
+- tightened CORS policy of the REST API
+- cached results are verified before use
+- stricter validation of job and node registration data
+- xbatd uses a dedicated home directory and restricts access to its files
+- reduced database permissions of xbatd
+- xbatd configuration and logs are only accessible by root
+- identity of users is resolved on the host for file access
+- concurrent changes of user records are kept on login
+- stricter validation of imported archives
 
 ## v1.3.0 - 2026-05-08
 

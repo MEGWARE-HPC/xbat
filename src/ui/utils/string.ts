@@ -1,5 +1,5 @@
 /**
- * Replaces trademark symbols in a string with their corresponding HTML entities.
+ * Replaces trademark symbols in a string with their corresponding unicode characters.
  *
  * @param s - The string to process.
  * @returns The processed string with trademark symbols replaced, or the original value if it is not a string.
@@ -7,7 +7,7 @@
 export const replaceTrademark = (s: string): string => {
     if (!s) return "";
     return s && typeof s === "string"
-        ? s.replace(/\(TM\)/g, "&trade;").replace(/\(R\)/g, "&reg;")
+        ? s.replace(/\(TM\)/g, "\u2122").replace(/\(R\)/g, "\u00AE")
         : s;
 };
 

@@ -134,6 +134,22 @@ check_optional_var() {
     return 0
 }
 
+# default credentials are treated as an error
+check_default_secret() {
+    local var_name="$1"
+    local default_value="$2"
+    local section="${var_name%%_*}"
+    section="${section,,}"
+    local display_name="${var_name#*_}"
+    display_name="${display_name,,}"
+
+    if [[ "${!var_name:-}" == "$default_value" ]]; then
+        print_error "[$section] '$display_name' still contains the default value and must be changed"
+        return 1
+    fi
+    return 0
+}
+
 check_default_value() {
     local var_name="$1"
     local default_value="$2"
@@ -254,7 +270,7 @@ validate_mongodb_section() {
     check_required_var "MONGODB_USER" && print_success "user is set"
     check_required_var "MONGODB_PASSWORD" && print_success "password is set"
     
-    check_default_value "MONGODB_PASSWORD" "changeme" "uses default password 'changeme' - security risk!"
+    check_default_secret "MONGODB_PASSWORD" "changeme"
     
     check_infrastructure_value "MONGODB_ADDRESS" "mongodb://xbat-mongodb:27017" "has been changed from docker-compose default - only change this value if you are deploying with --no-db"
     check_infrastructure_value "MONGODB_DATABASE" "xbat" "has been changed from default database name"
@@ -272,7 +288,7 @@ validate_restapi_section() {
     check_required_var "RESTAPI_CLIENT_SECRET" && print_success "client_secret is set"
     
     check_default_value "RESTAPI_HOST" "changeme" "must be replaced with a valid hostname or IP that is accessible for the xbatd"
-    check_default_value "RESTAPI_CLIENT_SECRET" "changeme" "must be replaced with the secret configured in MongoDB for the xbatd user"
+    check_default_secret "RESTAPI_CLIENT_SECRET" "changeme"
 }
 
 
@@ -293,8 +309,8 @@ validate_clickhouse_section() {
     check_required_var "CLICKHOUSE_SSL" && print_success "ssl is set"
     
     # Check for default values that need to be changed
-    check_default_value "CLICKHOUSE_PASSWORD" "changeme" "uses default password 'changeme'"
-    check_default_value "CLICKHOUSE_DAEMON_PASSWORD" "changeme" "uses default daemon password 'changeme'"
+    check_default_secret "CLICKHOUSE_PASSWORD" "changeme"
+    check_default_secret "CLICKHOUSE_DAEMON_PASSWORD" "changeme"
     check_default_value "CLICKHOUSE_EXTERNAL_HOST" "changeme" "must be changed to a valid external hostname or IP that is accessible for the xbatd"
 
     check_infrastructure_value "CLICKHOUSE_HOST" "xbat-clickhouse" "has been changed from docker-compose default - only change this value if you are deploying with --no-db"
