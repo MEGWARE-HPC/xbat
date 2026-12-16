@@ -10,7 +10,7 @@ This release contains many breaking changes and improvements. Please refer to th
 
 - configuration validator via `./setup.sh validate` to check for issues with the configuration
 - database migrations via `./setup.sh migrate` for ClickHouse
-- configuration for xbatd can be generated with `./setup.sh generate-xbatd-conf [--stdout]`
+- configuration for xbatd can be generated with `./setup.sh generate-xbatd-conf`, with support for custom output paths, overwrite protection and secure file handling (#276)
 - script to export and import all benchmarks
 - xbatd support for el10 (#178) and optimized build process
 

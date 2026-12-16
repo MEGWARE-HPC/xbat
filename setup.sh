@@ -363,14 +363,18 @@ show_help() {
     echo -e "\t$0 migrate down         Rollback last migration"
     echo
     echo "Generate xbatd configuration commands:"
-    echo -e "\t$0 generate-xbatd-conf               Generate config to /etc/xbat/xbatd.conf"
-    echo -e "\t$0 generate-xbatd-conf --stdout      Print config to stdout"
-    echo
-    echo "Examples:"
-    echo -e "\t$0 install --port 8080 --workers 4"
-    echo -e "\t$0 migrate status"
-    echo -e "\t$0 validate"
-    echo -e "\t$0 generate-xbatd-conf --stdout"
+	echo -e "\t$0 generate-xbatd-conf                    Generate config to /etc/xbatd/xbatd.conf"
+	echo -e "\t$0 generate-xbatd-conf --output <path>    Write config to a custom location"
+	echo -e "\t$0 generate-xbatd-conf --stdout           Print config to stdout"
+	echo -e "\t$0 generate-xbatd-conf --force            Overwrite without confirmation"
+	echo -e "\t$0 generate-xbatd-conf --help             Show configuration generation options"
+	echo
+	echo "Examples:"
+	echo -e "\t$0 install --port 8080 --workers 4"
+	echo -e "\t$0 migrate status"
+	echo -e "\t$0 validate"
+	echo -e "\t$0 generate-xbatd-conf --stdout"
+	echo -e "\t$0 generate-xbatd-conf --output /root/xbatd.conf"
 }
 
 #########################################
