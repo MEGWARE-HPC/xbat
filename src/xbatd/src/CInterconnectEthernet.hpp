@@ -18,7 +18,7 @@ class CInterconnectEthernet : public CDataCollectionBase {
 
    private:
     int readProc(std::map<std::string, uint64_t> &);
-    void calculateUsage(std::map<std::string, uint64_t> &, std::map<std::string, uint64_t> &);
+    void calculateUsage(std::map<std::string, uint64_t> &, std::map<std::string, uint64_t> &, double elapsedSeconds);
     const std::string prefix = "eth_";
     std::map<std::string, CDataCollectionBase::metricMeta> metricInfo = {
         {"rcv_bytes", {prefix + "rcv_bw"}},

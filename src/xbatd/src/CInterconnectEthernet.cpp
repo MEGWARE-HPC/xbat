@@ -52,6 +52,7 @@ int CInterconnectEthernet::measure() {
 
         if (readProc(previous) != 0)
             return 1;
+        const auto readStart = std::chrono::steady_clock::now();
 
         sleepUntilIntervalEnd();
 
@@ -61,7 +62,11 @@ int CInterconnectEthernet::measure() {
         if (readProc(current) != 0)
             return 1;
 
-        calculateUsage(previous, current);
+        // The counters cover the time between both reads, which is shorter than the interval
+        // whenever the measurement started late.
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - readStart;
+
+        calculateUsage(previous, current, elapsed.count());
 
         intervalCleanup();
     }
@@ -69,19 +74,21 @@ int CInterconnectEthernet::measure() {
 }
 
 // TODO share code with other interconnection calculations
-void CInterconnectEthernet::calculateUsage(std::map<std::string, uint64_t> &previous, std::map<std::string, uint64_t> &current) {
+void CInterconnectEthernet::calculateUsage(std::map<std::string, uint64_t> &previous, std::map<std::string, uint64_t> &current, double elapsedSeconds) {
+    if (!(elapsedSeconds > 0.0))
+        return;
+
     std::map<std::string, uint64_t> difference;
     for (auto &entry : current) {
         difference[entry.first] = entry.second - previous[entry.first];
     }
 
-    double intervalS = interval / 1000;
     for (auto &entry : difference) {
         if (!metricInfo.count(entry.first))
             continue;
 
         auto meta = metricInfo[entry.first];
-        double value = (entry.second / intervalS) * meta.scale;
+        double value = (entry.second / elapsedSeconds) * meta.scale;
 
         dataQueue->push(CQueue::BasicMeasurement<double>{meta.label, "node", value, intervalEnd});
     }

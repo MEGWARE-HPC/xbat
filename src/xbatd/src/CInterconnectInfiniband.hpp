@@ -32,5 +32,5 @@ class CInterconnectInfiniband : public CDataCollectionBase {
         {metricCounters[3], {prefix + "xmit_pkg", 1}}};
 
     int readInfiniband(std::map<std::string, uint64_t> &);
-    void calculateUsage(std::map<std::string, uint64_t> &, std::map<std::string, uint64_t> &);
+    void calculateUsage(std::map<std::string, uint64_t> &, std::map<std::string, uint64_t> &, double elapsedSeconds);
 };
