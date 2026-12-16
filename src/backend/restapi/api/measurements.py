@@ -18,6 +18,7 @@ from shared.files import read_file_to_dict
 from shared.helpers import dict_get_key
 from shared.measurement_units import get_base_values, select_display_unit
 from backend.restapi.valkey import Valkey
+from backend.utils.legacy_units import get_canonical_nodes, value_expression
 
 clickhouse = cdb.ClickHouse()
 mongodb = MongoDB()
@@ -192,14 +193,18 @@ def _create_query(jobId: int,
                   node: str | None = None,
                   type: str = "avg",
                   capture_start=None,
-                  capture_end=None) -> str:
+                  capture_end=None,
+                  value: str = "value") -> str:
+    """
+    :param value: SQL expression of the measured value, see legacy_units
+    """
 
-    value_calculation = "SUM(value)"
+    value_calculation = f"SUM({value})"
 
     if type == "avg":
         # filter zero values to not distort average  (e.g. for cpu frequency)
         # this is required as LIKWID sometimes reports NaN values on unused (inactive) cores which we substitute with 0
-        value_calculation = "COALESCE(AVG(CASE WHEN value != 0 THEN value END), 0)"
+        value_calculation = f"COALESCE(AVG(CASE WHEN value != 0 THEN {value} END), 0)"
 
     filters = [f"job_id='{jobId}'", f"level='{filter_level}'"]
     if level != "job" and node:
@@ -287,6 +292,18 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
     # (value = rate * interval) instead of reading the stored absolute value.
     rate_sources = metricMeta.get("rateSources", {})
 
+    # nodes of this job measured by an xbatd that stores canonical units,
+    # values of all other nodes are corrected when queried
+    node_hashes = [
+        info["hash"] for info in (job.get("nodes") or {}).values()
+        if isinstance(info, dict) and "hash" in info
+    ]
+    canonical_nodes = get_canonical_nodes(
+        job,
+        mongodb.getMany("nodes", {"hash": {
+            "$in": node_hashes
+        }}) if node_hashes else [])
+
     queries = []
     # check which aggregation levels are available
     for metric_table in metric_tables:
@@ -327,10 +344,12 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         aggregation_type = metricMeta[
             "aggregation"] if "aggregation" in metricMeta else "avg"
 
+        source_table = rate_sources.get(metric_table, metric_table)
+
         queries.append(
-            _create_query(jobId, rate_sources.get(metric_table, metric_table),
-                          level, filter_level, node, aggregation_type,
-                          capture_start, capture_end))
+            _create_query(jobId, source_table, level, filter_level, node,
+                          aggregation_type, capture_start, capture_end,
+                          value_expression(source_table, canonical_nodes)))
 
         available_metric_tables.append(metric_table)
 

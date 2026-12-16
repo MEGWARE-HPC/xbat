@@ -56,6 +56,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - unit of SSE operations (UOPS/s instead of UOPS) and missing unit and description of the stall count
 - DRAM bandwidth benchmark being inflated by cache hits; it now uses a converging working set far larger than the caches and one thread per physical core, and all nodes are benchmarked again
 - Ethernet and InfiniBand rates being calculated with the configured instead of the measured time between both counter reads
+- LIKWID bandwidths and data volumes recorded by older xbatd versions being displayed too high after the correction of the unit scaling (#248); they are now corrected when queried
 
 ## v1.3.0 - 2026-05-08
 
