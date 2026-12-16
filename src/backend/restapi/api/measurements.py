@@ -1,4 +1,5 @@
 import itertools
+import math
 import csv
 import re
 import logging
@@ -15,7 +16,7 @@ from shared.configuration import get_logger
 from shared.date import iso8601_to_datetime
 from shared.files import read_file_to_dict
 from shared.helpers import dict_get_key
-from shared.size import human_size, human_size_mem, human_size_mem_fixed, human_size_fixed
+from shared.measurement_units import get_base_values, select_display_unit
 from backend.restapi.valkey import Valkey
 
 clickhouse = cdb.ClickHouse()
@@ -38,7 +39,7 @@ LEVEL_MAPPING = {
     "job": 6
 }
 
-CONVERTABLE_UNITS = ["byte", "uops", "flops"]
+METRIC_UNIT_CACHE_VERSION = "likwid-units-v2"
 
 
 def get_metric_tables():
@@ -167,13 +168,13 @@ def aggregate(records, level, type):
 
 def calculate_statistics(values):
     return {
-        "min": np.round(np.min(values), 2),
-        "max": np.round(np.max(values), 2),
-        "std": np.round(np.std(values), 2),
-        "avg": np.round(np.mean(values), 2),
-        "var": np.round(np.var(values), 2),
-        "median": np.round(np.median(values), 2),
-        "sum": np.round(np.sum(values), 2)
+        "min": float(np.min(values)),
+        "max": float(np.max(values)),
+        "std": float(np.std(values)),
+        "avg": float(np.mean(values)),
+        "var": float(np.var(values)),
+        "median": float(np.median(values)),
+        "sum": float(np.sum(values))
     }
 
 
@@ -203,9 +204,11 @@ def _create_query(jobId: int,
     if level != "job" and node:
         filters.append(f"node='{node}'")
     if capture_start:
-        filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
     if capture_end:
-        filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
 
     columns = [f"{value_calculation} as val", "ts"]
     groups = ["ts"]
@@ -286,9 +289,12 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         if level != "job" and node:
             parts.append(f"AND node='{node}'")
         if capture_start:
-            parts.append(f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+            )
         if capture_end:
-            parts.append(f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
         queries.append(" ".join(parts))
 
     all_levels = await clickhouse.execute_queries(queries)
@@ -459,45 +465,28 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
                         f"{trace_base['table']}-{jobId}-{level}-{name}")
                 })
 
-    # adjust unit and calculate statistics
-    per_second = unit.endswith("/s")
-    conversion_unit = None
+    # Select one display unit for all traces of this metric.
+    max_abs = max(
+        (abs(value) for trace in traces for value in trace["values"]
+         if value is not None and math.isfinite(value)),
+        default=0.0,
+    )
 
-    if any(map(unit.lower().__contains__, CONVERTABLE_UNITS)):
-        # calculate median of all non-zero values to establish a sensible unit for conversion
-        allValues = []
-        for res in traces:
-            allValues.extend(res["values"])
-
-        if len(allValues):
-            is_byte = "byte" in unit
-            non_zero_values = [v for v in allValues if v != 0]
-
-            if len(non_zero_values):
-                max_value = np.max(non_zero_values)
-
-                [_, u] = human_size_mem(max_value) if is_byte else human_size(
-                    max_value)
-
-                if is_byte:
-                    unit = f"{u}/s" if per_second else u
-                else:
-                    unit = f"{u.upper()}{unit.upper().replace('/S', '')}{'/s' if per_second else ''}"
-                conversion_unit = u
+    display_unit, unit_scale = select_display_unit(
+        unit, max_abs, metricMeta.get("displayPrefix", "iec"))
 
     values_by_metric = {}
-    # apply conversion and calculate statistics for each trace
+
     for entry in traces:
-        if conversion_unit:
+        if unit_scale != 1 or display_unit != unit:
             entry["rawValues"] = entry["values"]
             entry["values"] = [
-                human_size_mem_fixed(v, conversion_unit) if "byte"
-                in entry["unit"] else human_size_fixed(v, conversion_unit)
-                for v in entry["values"]
+                value / unit_scale for value in entry["rawValues"]
             ]
-        entry["statistics"] = calculate_statistics(entry["values"])
-        entry["unit"] = unit
 
+        entry["unit"] = display_unit
+        entry["unitScale"] = unit_scale
+        entry["statistics"] = calculate_statistics(entry["values"])
         values_by_metric.setdefault(entry["rawName"],
                                     []).append(entry["values"])
 
@@ -533,7 +522,7 @@ async def get_measurements(jobId,
     :param level: aggregation level
     :param node: node
     """
-    valkey_key = get_request_uri()
+    valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
 
     if cache is not None:
@@ -831,7 +820,7 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
     if not jobId and not jobIds:
         return METRICS, 200
 
-    valkey_key = get_request_uri()
+    valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
 
     if cache is not None:
@@ -868,9 +857,12 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
 
             time_filters = []
             if capture_start:
-                time_filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+                )
             if capture_end:
-                time_filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
             time_clause = (" AND " +
                            " AND ".join(time_filters)) if time_filters else ""
 
@@ -932,9 +924,10 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
                     available_min_level = min(
                         [LEVEL_MAPPING[x] for x in available_levels])
                     available[group][metricName] = {
-                        **metricInfo, "metrics":
-                        {k: v
-                         for k, v in metricInfo["metrics"].items()},
+                        **metricInfo, "metrics": {
+                            k: v
+                            for k, v in metricInfo["metrics"].items()
+                        },
                         "level_min":
                         dict_get_key(LEVEL_MAPPING, available_min_level)
                     }
@@ -1035,7 +1028,7 @@ async def get_roofline(jobIds=None):
         if s.strip()
     ]
 
-    valkey_key = get_request_uri()
+    valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
     if cache is not None:
         return cache, 200
@@ -1063,30 +1056,6 @@ async def get_roofline(jobIds=None):
             if t.get("rawName") == want_name:
                 return t
         return None
-
-    def _pick_raw_values(trace):
-        if not trace:
-            return []
-        vals = trace.get("rawValues")
-        if not isinstance(vals, list):
-            vals = trace.get("values", [])
-        out = []
-        for v in vals:
-            fv = _safe_float(v)
-            if fv is not None:
-                out.append(fv)
-        return out
-
-    def _pick_volume_raw_values(trace):
-        if not trace:
-            return []
-        if isinstance(trace.get("rawValues"), list):
-            return _pick_raw_values(trace)
-        vals = _pick_raw_values(trace)
-        unit = (trace.get("unit") or "").strip().lower()
-        if unit in ("gb", "gbytes", "gbyte", "gib", "gibibyte"):
-            return [v * 1e9 for v in vals]
-        return vals
 
     def _get_interval(*traces):
         for tr in traces:
@@ -1203,8 +1172,8 @@ async def get_roofline(jobIds=None):
                 cpu_res, dict) else []
             sp_trace = _pick_trace(cpu_traces, "SP")
             dp_trace = _pick_trace(cpu_traces, "DP")
-            sp_flops = _pick_raw_values(sp_trace)
-            dp_flops = _pick_raw_values(dp_trace)
+            sp_flops = get_base_values(sp_trace)
+            dp_flops = get_base_values(dp_trace)
 
             if not sp_flops and not dp_flops:
                 missing.append(job_Id)
@@ -1221,7 +1190,7 @@ async def get_roofline(jobIds=None):
             mem_traces = mem_res.get("traces", []) if isinstance(
                 mem_res, dict) else []
             mem_total_trace = _pick_trace(mem_traces, "total")
-            mem_bytes = _pick_volume_raw_values(mem_total_trace)
+            mem_bytes = get_base_values(mem_total_trace)
         except Exception as e:
             logger.error(
                 "roofline_punkt: memory Data Volume failed for job %s: %s",

@@ -11,6 +11,7 @@
                         :modelValue="exportJSON"
                         height="700"
                         language="json"
+                        :filename="`${exportFilename}.json`"
                     ></Editor
                 ></v-window-item>
                 <v-window-item value="csv" class="mt-2" eager>
@@ -28,13 +29,18 @@
                         </div>
                     </div>
                     <Editor
+                        v-if="exportCSV.value"
                         :key="'csv-editor-' + state.tab"
                         readonly
                         :modelValue="exportCSV.value"
                         height="700"
                         no-wrap
                         language="csv"
+                        :filename="`${exportFilename}.csv`"
                     ></Editor>
+                    <div v-else class="pa-4">
+                        No compatible measurement data available for CSV export.
+                    </div>
                 </v-window-item>
                 <v-window-item value="image" class="mt-2">
                     <v-row class="mt-5">
@@ -252,6 +258,12 @@ import { download, range } from "~/utils/misc";
 import { reactive, computed, ref, watch } from "vue";
 import { useDebounceFn } from "@vueuse/core";
 import { deepClone } from "~/utils/misc";
+import {
+    commonMeasurementUnit,
+    getMeasurementUnit,
+    getBaseValues,
+    measurementUnitRatio
+} from "~/utils/measurementUnits";
 import { nanoid } from "nanoid";
 
 const margins = ["Top", "Bottom", "Left", "Right"];
@@ -298,7 +310,7 @@ const legendVisible = computed({
 
 const state = reactive({
     tab: "image",
-    unscaled: false,
+    exportUnscaled: false,
     imgWidth: 1600,
     imgHeight: 800,
     imgFormat: "PNG",
@@ -450,41 +462,77 @@ watch(
     }
 );
 
+const exportFilename = computed(() => {
+    const query = $graphStore.getQuery(props.graphId);
+
+    if (!query?.group || !query?.metric || !query?.level) {
+        return "graph";
+    }
+
+    const jobIds = Object.keys(storeGraph.raw.value || {}).join("_") || "graph";
+
+    return `${jobIds}_${query.group}_${query.metric}_${query.level}${
+        query.level != "job" ? `_${query.node}` : ""
+    }`;
+});
+
 const exportJSON = computed(() =>
     JSON.stringify(storeGraph.raw.value, null, 2)
 );
 
 const exportCSV = computed(() => {
-    let headers = "jobId,metric,";
-    let csv = "";
-    let unit = null;
-    let rawUnit = null;
-    let maxEntries = 0;
-    for (const [jobId, values] of Object.entries(storeGraph.raw.value)) {
-        for (const trace of values.traces) {
-            const lineEntries = [
-                jobId,
-                trace.name,
-                ...trace[state.exportUnscaled ? "rawValues" : "values"]
-            ];
-            csv += lineEntries.join(",") + "\n";
-            maxEntries = Math.max(maxEntries, lineEntries.length - 2);
-            if (!unit) {
-                unit = trace.unit;
-                rawUnit = trace.rawUnit;
-            }
+    const emptyResult = { value: "", unit: "", isScaled: false };
+    const entries = [];
+
+    for (const [jobId, data] of Object.entries(storeGraph.raw.value ?? {})) {
+        for (const trace of data.traces ?? []) {
+            const unit = getMeasurementUnit(trace);
+            if (!unit) return emptyResult;
+            entries.push({ jobId, trace, unit });
         }
     }
+
+    if (!entries.length) return emptyResult;
+
+    const unifiedUnit = commonMeasurementUnit(
+        entries.map((entry) => entry.unit)
+    );
+    if (!unifiedUnit) {
+        console.warn("Cannot export incompatible measurement units");
+        return emptyResult;
+    }
+
+    let csv = "";
+    let maxEntries = 0;
+    for (const { jobId, trace, unit } of entries) {
+        let values;
+        if (state.exportUnscaled) {
+            values = getBaseValues(trace);
+        } else {
+            const factor = measurementUnitRatio(unit, unifiedUnit);
+            if (factor === null) return emptyResult;
+            values =
+                factor === 1
+                    ? trace.values
+                    : trace.values.map((value) => value * factor);
+        }
+
+        if (!values) return emptyResult;
+        csv += [jobId, trace.name, ...values].join(",") + "\n";
+        maxEntries = Math.max(maxEntries, values.length);
+    }
+
+    const headers = [
+        "jobId",
+        "metric",
+        ...range(0, maxEntries).map((index) => `interval ${index}`)
+    ];
+
     return {
-        value:
-            headers +
-            range(0, maxEntries)
-                .map((x) => `interval ${x}`)
-                .join(",") +
-            "\n" +
-            csv,
-        unit: state.exportUnscaled ? rawUnit : unit,
-        isScaled: rawUnit !== unit
+        value: headers.join(",") + "\n" + csv,
+        unit: state.exportUnscaled ? unifiedUnit.rawUnit : unifiedUnit.label,
+        isScaled:
+            unifiedUnit.scale !== 1 || unifiedUnit.label !== unifiedUnit.rawUnit
     };
 });
 
@@ -499,15 +547,13 @@ const imgExportSettings = computed(() => {
 });
 
 const exportGraph = async () => {
-    const query = $graphStore.getQuery(props.graphId);
-    const name = `${Object.keys(storeGraph.raw.value).join("_")}_${
-        query.group
-    }_${query.metric}_${query.level}${
-        query.level != "job" ? `_${query.node}` : ""
-    }`;
+    const name = exportFilename.value;
+
     if (state.tab == "json") download(name + ".json", exportJSON.value);
-    else if (state.tab == "csv") download(name + ".csv", exportCSV.value.value);
-    else {
+    else if (state.tab == "csv") {
+        if (!exportCSV.value.value) return;
+        download(name + ".csv", exportCSV.value.value);
+    } else {
         graphImg.value = await exportGraphRef.value.getImageBase64(
             imgExportSettings.value
         );
