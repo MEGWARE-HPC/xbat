@@ -8,6 +8,7 @@
 
 #include <limits.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -275,6 +276,13 @@ int main(int argc, char *argv[])
 
     sigaction(SIGINT, &sigIntHandler, NULL);  /* for CTRL+C */
     sigaction(SIGTERM, &sigIntHandler, NULL); /* for SIGTERM via systemctl stop */
+
+    /* the configuration contains credentials and must only be accessible by its owner */
+    struct stat confStat;
+    if (stat(confPath.c_str(), &confStat) == 0 && (confStat.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+        if (chmod(confPath.c_str(), S_IRUSR | S_IWUSR) != 0)
+            std::cerr << "Warning: " << confPath << " is accessible by other users and permissions could not be restricted" << std::endl;
+    }
 
     std::string configString;
     if (Helper::readFileToString(confPath, configString) != 0)

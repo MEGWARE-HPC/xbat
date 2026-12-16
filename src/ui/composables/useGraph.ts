@@ -323,7 +323,7 @@ export const useGraph = () => {
             let tableName = "";
             // Prefix does only occur with comparison (which only allows for job-level)
             if (prefix)
-                tableName = `${prefix} <span class="font-italic">${metric.variant} [${metric.iteration}]</span>`;
+                tableName = `${prefix} ${metric.variant} [${metric.iteration}]`;
             else if (metric.level != "job" && metric.level != "node")
                 tableName = metric.id;
 

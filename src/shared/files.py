@@ -152,7 +152,12 @@ def parse_to_json(path):
         return {}
 
     with open(path) as file:
-        lines = [line.strip() for line in file]
+        return parse_text_to_json(file.read())
+
+
+def parse_text_to_json(text):
+    """Parses key=value lines to a dictionary."""
+    lines = [line.strip() for line in (text or "").splitlines()]
     parsed = {}
     for line in lines:
         if not len(line) or line.startswith("#"):

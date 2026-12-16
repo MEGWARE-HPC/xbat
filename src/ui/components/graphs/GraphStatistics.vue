@@ -37,7 +37,7 @@
             {{ `Metric (${storeGraph.graph.value?.traces?.[0]?.unit || ""})` }}
         </template>
         <template v-slot:item.tableName="{ item }">
-            <span v-html="item.tableName"></span>
+            <span>{{ item.tableName }}</span>
         </template>
     </v-data-table>
 </template>

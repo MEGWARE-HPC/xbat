@@ -1,6 +1,7 @@
 from shared import httpErrors
 from shared.mongodb import MongoDB
-from backend.restapi.user_helper import get_user_from_token
+from backend.restapi.user_helper import get_user_from_token, create_user_benchmark_filter
+from backend.restapi.utils.users import has_full_read_access
 
 db = MongoDB()
 
@@ -30,6 +31,55 @@ def check_access(runNr=None, jobId=None):
 
     if benchmark["issuer"] != user["user_name"]:
         raise httpErrors.Forbidden()
+
+
+def check_read_access(jobIds):
+    """
+    Ensures that the requesting user is allowed to read all specified jobs.
+
+    Jobs are readable by the issuer of the related benchmark, members of projects
+    the benchmark is shared with and users with full read access.
+
+    :param jobIds: single job id or list of job ids
+    """
+    if not isinstance(jobIds, (list, tuple, set)):
+        jobIds = [jobIds]
+
+    try:
+        jobIds = {int(j) for j in jobIds}
+    except (TypeError, ValueError):
+        raise httpErrors.BadRequest("Invalid job id")
+
+    user = get_user_from_token()
+
+    if user is None: raise httpErrors.Unauthorized()
+
+    if has_full_read_access(user):
+        return
+
+    jobs = list(
+        db.getMany("jobs", {"jobId": {
+            "$in": list(jobIds)
+        }}, {
+            "jobId": True,
+            "runNr": True
+        }))
+
+    if {j["jobId"] for j in jobs} != jobIds:
+        raise httpErrors.NotFound()
+
+    runNrs = {j["runNr"] for j in jobs}
+
+    benchmarkFilter = create_user_benchmark_filter(user)
+    benchmarkFilter["$and"] = [{"runNr": {"$in": list(runNrs)}}]
+
+    accessible = {
+        b["runNr"]
+        for b in db.getMany("benchmarks", benchmarkFilter, {"runNr": True})
+    }
+
+    if accessible != runNrs:
+        raise httpErrors.NotFound()
 
 
 def check_user_permissions(func):
