@@ -26,6 +26,27 @@ export interface JobMetrics {
     };
 }
 
+export interface RooflinePoint {
+    operational_intensity: number; // FLOPs/byte
+    performance: number; // GFLOPS/s of the whole job
+    performance_per_node: number; // GFLOPS/s of an average node of the job
+}
+
+export type RooflineStatistic = "peak" | "median" | "average" | "total";
+
+export type RooflineStatistics = Record<RooflineStatistic, RooflinePoint>;
+
+export interface RooflineJob {
+    sp?: RooflineStatistics;
+    dp?: RooflineStatistics;
+    nodes?: number;
+}
+
+export interface Roofline {
+    data: Record<string, RooflineJob>;
+    missing?: string[];
+}
+
 class MetricModule extends FetchFactory {
     private RESOURCE = "/metrics";
 
@@ -38,6 +59,14 @@ class MetricModule extends FetchFactory {
                     ? `?jobIds=${ids}${intersect ? "&intersect=true" : ""}`
                     : ""
             }`,
+            undefined // body
+        );
+    }
+
+    async getRoofline(ids: number[]) {
+        return this.call<Roofline>(
+            "GET",
+            `${this.RESOURCE}/roofline?jobIds=${ids}`,
             undefined // body
         );
     }

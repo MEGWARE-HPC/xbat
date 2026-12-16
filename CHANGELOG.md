@@ -50,6 +50,8 @@ This release contains many breaking changes and improvements. Please refer to th
 - xbatd hanging during log rotation due to a known Boost.Log issue (#275)
 - corrected LIKWID SI/IEC scaling for memory bandwidth, data volume, and system benchmarks (#248)
 - unified measurement units across graphs, statistics, Roofline ceilings, and CSV export (#248)
+- LIKWID data volumes only covering the time slot of their performance group instead of the whole measurement interval; they are now derived from the corresponding bandwidth
+- operational intensity of the Roofline model being calculated from data volumes of a single time slot; the UI now uses the Roofline API endpoint, which additionally provides the per-node performance and a `total` statistic
 
 ## v1.3.0 - 2026-05-08
 
