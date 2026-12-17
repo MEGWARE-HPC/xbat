@@ -3,7 +3,10 @@ import math
 # Only assigned to invalid stored versions; missing versions are legacy.
 UNKNOWN_BENCHMARK_VERSION = 0
 LEGACY_BENCHMARK_VERSION = 1
-BENCHMARK_VERSION = 2
+# First version that stores bandwidths in canonical units (bytes/s). Later
+# versions only change how the benchmarks are measured (see benchmarkVersion
+# in xbatd's LikwidUnits.hpp), not the stored format.
+CANONICAL_BENCHMARK_VERSION = 2
 
 LEGACY_BANDWIDTH_FACTOR = 1_000_000 / 2**20
 
@@ -65,7 +68,7 @@ def normalize_node_benchmarks(node):
             if key in normalized:
                 normalized[key] *= LEGACY_BANDWIDTH_FACTOR
 
-    elif version != BENCHMARK_VERSION:
+    elif version < CANONICAL_BENCHMARK_VERSION:
         # No guessing of bandwidth units for unknown formats.
         for key in BANDWIDTH_BENCHMARKS:
             normalized.pop(key, None)

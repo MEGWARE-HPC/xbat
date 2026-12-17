@@ -104,7 +104,7 @@
                         <v-select
                             label="Plot Jobs by"
                             v-model="form.plotBy"
-                            :items="['peak', 'median', 'average']"
+                            :items="['peak', 'median', 'average', 'total']"
                             hide-details
                         ></v-select>
                     </div>

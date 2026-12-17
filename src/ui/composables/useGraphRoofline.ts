@@ -1,10 +1,9 @@
 import { range } from "~/utils/misc";
 import { colors } from "~/utils/colors";
-import { ArrayUtils } from "~/utils/array";
 import { useGraphBase } from "~/components/graphs/useGraphBase";
 import type { Graph, Trace } from "~/types/graph";
 import type { StoreGraphReturnRoofline } from "~/store/graph";
-import { getBaseValues, GIGA } from "~/utils/measurementUnits";
+import { GIGA } from "~/utils/measurementUnits";
 
 export const useGraphRoofline = () => {
     const { createLayout, createTrace } = useGraphBase();
@@ -122,33 +121,12 @@ export const useGraphRoofline = () => {
 
     const generateJobMarkers = (storeGraph: StoreGraphReturnRoofline) => {
         const { $graphStore } = useNuxtApp();
-        const queries = storeGraph.generateQueries();
-
-        let measurements: Record<string, Record<string, number[]>> = {};
-        for (const query of queries) {
-            const data = $graphStore.getMeasurements(query);
-            if (!data || !data.traces) continue;
-            for (const entry of data.traces) {
-                if (!(entry.jobId in measurements))
-                    measurements[entry.jobId] = {};
-
-                if (
-                    (entry.metric == "FLOPS" &&
-                        ["SP", "DP"].includes(entry.name)) ||
-                    (entry.metric == "Data Volume" && entry.name == "total")
-                ) {
-                    const values = getBaseValues(entry);
-                    if (values !== null)
-                        measurements[entry.jobId][entry.name] = values;
-                }
-            }
-        }
 
         let traces: Trace[] = [];
 
         const query = storeGraph.query.value;
 
-        let precisions = [];
+        let precisions: ("SP" | "DP")[] = [];
         if (query.plotSP) precisions.push("SP");
         if (query.plotDP) precisions.push("DP");
 
@@ -159,42 +137,26 @@ export const useGraphRoofline = () => {
         let traceCount = 0,
             maxOI = 0;
 
-        for (const [jobId, values] of Object.entries(measurements)) {
+        for (const jobId of query.jobIds) {
+            // operational intensity and performance are calculated by the backend
+            const roofline = $graphStore.getRoofline(jobId);
+            if (!roofline) continue;
+
             for (const precision of precisions) {
-                if (!(precision in values && "total" in values)) continue;
+                const point =
+                    roofline[precision === "SP" ? "sp" : "dp"]?.[query.plotBy];
+                if (!point) continue;
 
-                let avgFlops = 0;
-                let avgDataVolumes = 0;
-                switch (query.plotBy) {
-                    case "peak":
-                        avgFlops = Math.max(...values[precision]);
-                        avgDataVolumes = Math.max(...values.total);
-                        break;
-                    case "average":
-                        avgFlops = ArrayUtils.average(values[precision]);
-                        avgDataVolumes = ArrayUtils.average(values.total);
-                        break;
-                    case "median":
-                        avgFlops = ArrayUtils.median(values[precision]);
-                        avgDataVolumes = ArrayUtils.median(values.total);
-                        break;
-                    default:
-                        break;
-                }
+                const operationIntensity = point.operational_intensity;
+                // The ceilings are the peaks of a single node, therefore plot
+                // the performance of an average node of the job.
+                const performance = point.performance_per_node;
 
-                if (
-                    !Number.isFinite(avgFlops) ||
-                    avgFlops <= 0 ||
-                    !Number.isFinite(avgDataVolumes) ||
-                    avgDataVolumes <= 0
-                )
-                    continue;
-
-                // Keep the existing model; equal decimal giga factors cancel.
-                const operationIntensity = avgFlops / avgDataVolumes;
                 if (
                     !Number.isFinite(operationIntensity) ||
-                    operationIntensity <= 0
+                    operationIntensity <= 0 ||
+                    !Number.isFinite(performance) ||
+                    performance <= 0
                 )
                     continue;
                 if (operationIntensity > maxOI) maxOI = operationIntensity;
@@ -211,7 +173,7 @@ export const useGraphRoofline = () => {
                 traces.push(
                     createTrace({
                         name: metricName,
-                        y: [avgFlops / GIGA],
+                        y: [performance],
                         x: [operationIntensity],
                         mode: "markers",
                         uid: uid,
@@ -267,8 +229,6 @@ export const useGraphRoofline = () => {
                 layout: defaultLayout
             };
         }
-
-        const queries = storeGraph.generateQueries();
 
         const {
             traces: markers,

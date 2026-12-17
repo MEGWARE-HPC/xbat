@@ -63,11 +63,11 @@ int Topology::getCpuTopology(cpuTopology &topo)
         const uint64_t levelSize = size * instances;
         if (levelSize == 0)
             cacheInfoComplete = false;
-        topo.cachePerSocket += levelSize;
-
         // ignore L1i
         if (cacheLevel.type == INSTRUCTIONCACHE)
             continue;
+
+        topo.cachePerSocket += levelSize;
 
         switch (level)
         {

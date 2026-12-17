@@ -103,8 +103,12 @@
         },
         "Stall Count": {
             "metrics": {
-                "likwid_cycle_stalls": "total stalls"
+                "likwid_cycle_stalls": {
+                    "name": "total stalls",
+                    "description": "stalled cycles counted while the performance group was measured (a part of each interval)"
+                }
             },
+            "unit": "cycles",
             "description": "Stalls caused by data traffic in cache hierarchy",
             "aggregation": "sum",
             "uri": "cpu#stall-count"
@@ -163,7 +167,7 @@
                     "description": "packed DP operations"
                 }
             },
-            "unit": "UOPS",
+            "unit": "UOPS/s",
             "description": "Scalar and packed operations SP/DP",
             "aggregation": "sum",
             "uri": "cpu#sse-operations"
@@ -225,6 +229,14 @@
             },
             "unit": "byte",
             "displayPrefix": "si",
+            "rateSources": {
+                "likwid_l2_vol": "likwid_l2_bw",
+                "likwid_l3_vol": "likwid_l3_bw",
+                "likwid_l2d_l_vol": "likwid_l2d_l_bw",
+                "likwid_l3_l_vol": "likwid_l3_l_bw",
+                "likwid_l2d_e_vol": "likwid_l2d_e_bw",
+                "likwid_l3_e_vol": "likwid_l3_e_bw"
+            },
             "description": "L2/L3 cache data volume",
             "aggregation": "sum",
             "uri": "cache#data-volume"
@@ -316,6 +328,13 @@
             },
             "unit": "bytes",
             "displayPrefix": "si",
+            "rateSources": {
+                "likwid_mem_vol": "likwid_mem_bw",
+                "likwid_mem_r_vol": "likwid_mem_r_bw",
+                "likwid_mem_l_vol": "likwid_mem_l_bw",
+                "likwid_mem_w_vol": "likwid_mem_w_bw",
+                "likwid_mem_e_vol": "likwid_mem_e_bw"
+            },
             "description": "Data transferred from and to main memory",
             "aggregation": "sum",
             "uri": "memory#data-volume"
@@ -364,12 +383,24 @@
             },
             "unit": "bytes",
             "displayPrefix": "si",
+            "rateSources": {
+                "likwid_hbm_vol": "likwid_hbm_bw",
+                "likwid_hbm_r_vol": "likwid_hbm_r_bw",
+                "likwid_hbm_w_vol": "likwid_hbm_w_bw"
+            },
             "aggregation": "sum",
             "uri": "memory#hbm-volume"
         },
         "UPI Bandwidth": {
             "metrics": {
-                "likwid_upi_bw": "total",
+                "likwid_upi_bw": {
+                    "name": "total",
+                    "description": "Data rate over UPI links. Sockets: sent + received. Nodes and jobs: each transfer is counted once",
+                    "levelScale": {
+                        "node": 0.5,
+                        "job": 0.5
+                    }
+                },
                 "likwid_upi_r_bw": "received",
                 "likwid_upi_t_bw": "sent"
             },
@@ -381,12 +412,24 @@
         },
         "UPI Data Volume": {
             "metrics": {
-                "likwid_upi_vol": "total",
+                "likwid_upi_vol": {
+                    "name": "total",
+                    "description": "Data transferred over UPI links. Sockets: sent + received. Nodes and jobs: each transfer is counted once",
+                    "levelScale": {
+                        "node": 0.5,
+                        "job": 0.5
+                    }
+                },
                 "likwid_upi_r_vol": "received",
                 "likwid_upi_t_vol": "sent"
             },
             "unit": "bytes",
             "displayPrefix": "si",
+            "rateSources": {
+                "likwid_upi_vol": "likwid_upi_bw",
+                "likwid_upi_r_vol": "likwid_upi_r_bw",
+                "likwid_upi_t_vol": "likwid_upi_t_bw"
+            },
             "description": "UPI (Ultra Path Interconnect) data volume",
             "aggregation": "sum"
         }
