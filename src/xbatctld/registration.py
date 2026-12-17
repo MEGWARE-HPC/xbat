@@ -308,6 +308,26 @@ class ProcessingCoordinator:
             self.accounting_seen.pop(key, None)
             self._retry(key, clock)
             return None
+
+        # No new terminal evidence is required for an already confirmed attempt
+        # when the controller confirms absence and accounting has no usable record.
+        if (controller.status is LookupStatus.NOT_FOUND
+                and result.accounting is not None and result.accounting.status
+                in (LookupStatus.NOT_FOUND, LookupStatus.UNAVAILABLE)
+                and key not in self.invalidated
+                and job.get("processingFinalized") is True):
+
+            previous = job.get("jobInfo") or {}
+            previous_identity = resolve_identity(benchmark, job, previous)
+
+            if previous_identity is not None and _terminal_ready(
+                    previous, now, allow_preempted=True):
+
+                self.accounting_seen.pop(key, None)
+                self.retries.pop(key, None)
+
+                return Observation(previous, previous_identity, True)
+
         # The persisted terminal state may still be valid even when
         # fresh accounting evidence is temporarily unavailable.
         previous_fingerprint = None
