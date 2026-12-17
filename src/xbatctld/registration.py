@@ -308,13 +308,33 @@ class ProcessingCoordinator:
             self.accounting_seen.pop(key, None)
             self._retry(key, clock)
             return None
+        # The persisted terminal state may still be valid even when
+        # fresh accounting evidence is temporarily unavailable.
+        previous_fingerprint = None
+
+        if observation is not None and job.get("processingFinalized") is True:
+            previous = job.get("jobInfo") or {}
+            previous_identity = resolve_identity(benchmark, job, previous)
+            if previous_identity is not None:
+                previous_fingerprint = _fingerprint(previous,
+                                                    previous_identity)
+
         candidate = latest_accounting_record(history)
         identity = (resolve_identity(benchmark, job, candidate, history)
                     if candidate else None)
+
         if identity is None or not _terminal_ready(
                 candidate, now, allow_preempted=True):
             self.accounting_seen.pop(key, None)
             self._retry(key, clock)
+
+            # Missing accounting evidence is not a new execution attempt.
+            # Keep the existing terminal marker, but require a fresh recheck.
+            if (not history and observation is not None
+                    and previous_fingerprint == _fingerprint(
+                        observation.info, observation.identity)):
+                return None
+
             return observation
         # A retained PREEMPTED controller record may only be finalized
         # when accounting confirms the same execution attempt and state.
@@ -323,25 +343,28 @@ class ProcessingCoordinator:
             self.accounting_seen.pop(key, None)
             self._retry(key, clock)
             return observation
+
         fingerprint = _fingerprint(candidate, identity)
+
         if self.accounting_seen.get(key) == fingerprint:
             self.accounting_seen.pop(key, None)
             self.retries.pop(key, None)
+
             logger.debug("Confirmed terminal accounting state for job %d",
                          key[1])
+
             return Observation(candidate, identity, True)
+
         logger.debug(
             "Waiting for a second terminal accounting observation for job %d",
             key[1])
+
         self.accounting_seen[key] = fingerprint
         self._retry(key, clock, failed=False)
+
         # Rechecking an already finalized PREEMPTED attempt must not
         # invalidate its persisted terminal state or restart closing verification.
-        previous = job.get("jobInfo") or {}
-        previous_identity = resolve_identity(benchmark, job, previous)
-        if (observation is not None and job.get("processingFinalized") is True
-                and previous_identity is not None
-                and _fingerprint(previous, previous_identity) == fingerprint):
+        if observation is not None and previous_fingerprint == fingerprint:
             return None
 
         return observation
