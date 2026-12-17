@@ -13,6 +13,7 @@ export interface SystemInfo {
     os: OS;
     system: System;
     benchmarks: Record<string, number>;
+    benchmarkVersion?: number;
 }
 
 export interface BIOS {

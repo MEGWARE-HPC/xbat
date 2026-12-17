@@ -24,10 +24,10 @@
             <async_insert_deduplicate>1</async_insert_deduplicate>
 
             <default_database>xbat</default_database>
-            <databases>
-                <xbat>
-                </xbat>
-            </databases>
+            <!-- the daemon only writes measurements -->
+            <grants>
+                <query>GRANT INSERT ON xbat.*</query>
+            </grants>
         </xbatd>
     </users>
 </clickhouse>

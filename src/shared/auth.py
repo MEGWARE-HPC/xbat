@@ -14,7 +14,10 @@ def create_secret(n):
 
 def get_request_token():
     """Get token for current flask request context."""
-    _, access_token = request.headers["Authorization"].split()
+    try:
+        _, access_token = request.headers["Authorization"].split()
+    except (KeyError, ValueError):
+        return None
     token = db.getOne("tokens", {"access_token": access_token})
     return token
 

@@ -5,8 +5,12 @@ PIPE="${RUN_DIR}/${PIPE_NAME}"
 
 while [ -p "$PIPE" ]; do
     while IFS= read -r input; do
-        ident=$(echo "$input" | cut -d ";" -f 1)
-        command=$(echo "$input" | cut -d ";" -f 2)
+        ident="${input%%;*}"
+        command="${input#*;}"
+        # ident is used as a file name and must be a plain uuid
+        if [[ ! "$ident" =~ ^[0-9a-fA-F-]{36}$ ]] || [ "$ident" = "$input" ]; then
+            continue
+        fi
         if [ -z "$ident" ] || [ -z "$command" ]; then
             continue
         fi

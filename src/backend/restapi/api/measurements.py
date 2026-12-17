@@ -1,4 +1,5 @@
 import itertools
+import math
 import csv
 import re
 import logging
@@ -15,8 +16,10 @@ from shared.configuration import get_logger
 from shared.date import iso8601_to_datetime
 from shared.files import read_file_to_dict
 from shared.helpers import dict_get_key
-from shared.size import human_size, human_size_mem, human_size_mem_fixed, human_size_fixed
+from shared.measurement_units import get_base_values, select_display_unit
 from backend.restapi.valkey import Valkey
+from backend.utils.legacy_units import get_canonical_nodes, value_expression
+from backend.restapi.access_control import check_read_access
 
 clickhouse = cdb.ClickHouse()
 mongodb = MongoDB()
@@ -38,7 +41,10 @@ LEVEL_MAPPING = {
     "job": 6
 }
 
-CONVERTABLE_UNITS = ["byte", "uops", "flops"]
+# Bump whenever the meaning of cached metric responses changes.
+METRIC_UNIT_CACHE_VERSION = "likwid-units-v3"
+
+VALID_NODE = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 
 
 def get_metric_tables():
@@ -167,13 +173,13 @@ def aggregate(records, level, type):
 
 def calculate_statistics(values):
     return {
-        "min": np.round(np.min(values), 2),
-        "max": np.round(np.max(values), 2),
-        "std": np.round(np.std(values), 2),
-        "avg": np.round(np.mean(values), 2),
-        "var": np.round(np.var(values), 2),
-        "median": np.round(np.median(values), 2),
-        "sum": np.round(np.sum(values), 2)
+        "min": float(np.min(values)),
+        "max": float(np.max(values)),
+        "std": float(np.std(values)),
+        "avg": float(np.mean(values)),
+        "var": float(np.var(values)),
+        "median": float(np.median(values)),
+        "sum": float(np.sum(values))
     }
 
 
@@ -190,22 +196,28 @@ def _create_query(jobId: int,
                   node: str | None = None,
                   type: str = "avg",
                   capture_start=None,
-                  capture_end=None) -> str:
+                  capture_end=None,
+                  value: str = "value") -> str:
+    """
+    :param value: SQL expression of the measured value, see legacy_units
+    """
 
-    value_calculation = "SUM(value)"
+    value_calculation = f"SUM({value})"
 
     if type == "avg":
         # filter zero values to not distort average  (e.g. for cpu frequency)
         # this is required as LIKWID sometimes reports NaN values on unused (inactive) cores which we substitute with 0
-        value_calculation = "COALESCE(AVG(CASE WHEN value != 0 THEN value END), 0)"
+        value_calculation = f"COALESCE(AVG(CASE WHEN value != 0 THEN {value} END), 0)"
 
     filters = [f"job_id='{jobId}'", f"level='{filter_level}'"]
     if level != "job" and node:
         filters.append(f"node='{node}'")
     if capture_start:
-        filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
     if capture_end:
-        filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+        filters.append(
+            f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
 
     columns = [f"{value_calculation} as val", "ts"]
     groups = ["ts"]
@@ -253,6 +265,15 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
     if not jobId or not (group in METRICS) or not (metric in METRICS[group]):
         raise httpErrors.BadRequest()
 
+    # level and node are part of the database query and must be well-formed
+    if not (level in LEVEL_MAPPING):
+        raise httpErrors.BadRequest("Invalid level")
+
+    if node and not VALID_NODE.match(node):
+        raise httpErrors.BadRequest("Invalid node")
+
+    jobId = int(jobId)
+
     # retrieve capture interval for job
     job = mongodb.getOne("jobs", {"jobId": jobId})
 
@@ -276,19 +297,42 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
 
     metric_tables = metricMeta["metrics"].keys()
 
+    # LIKWID groups are measured one after another within each interval, so
+    # absolute values such as data volumes only cover the group's own time slot.
+    # Rates are normalised to that slot and therefore representative for the
+    # whole interval. Metrics listed in rateSources are derived from their rate
+    # (value = rate * interval) instead of reading the stored absolute value.
+    rate_sources = metricMeta.get("rateSources", {})
+
+    # nodes of this job measured by an xbatd that stores canonical units,
+    # values of all other nodes are corrected when queried
+    node_hashes = [
+        info["hash"] for info in (job.get("nodes") or {}).values()
+        if isinstance(info, dict) and "hash" in info
+    ]
+    canonical_nodes = get_canonical_nodes(
+        job,
+        mongodb.getMany("nodes", {"hash": {
+            "$in": node_hashes
+        }}) if node_hashes else [])
+
     queries = []
     # check which aggregation levels are available
     for metric_table in metric_tables:
+        source_table = rate_sources.get(metric_table, metric_table)
 
         parts = [
-            f"SELECT DISTINCT level FROM {metric_table} WHERE job_id='{jobId}'"
+            f"SELECT DISTINCT level FROM {source_table} WHERE job_id='{jobId}'"
         ]
         if level != "job" and node:
             parts.append(f"AND node='{node}'")
         if capture_start:
-            parts.append(f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+            )
         if capture_end:
-            parts.append(f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+            parts.append(
+                f"AND ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
         queries.append(" ".join(parts))
 
     all_levels = await clickhouse.execute_queries(queries)
@@ -312,9 +356,12 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         aggregation_type = metricMeta[
             "aggregation"] if "aggregation" in metricMeta else "avg"
 
+        source_table = rate_sources.get(metric_table, metric_table)
+
         queries.append(
-            _create_query(jobId, metric_table, level, filter_level, node,
-                          aggregation_type, capture_start, capture_end))
+            _create_query(jobId, source_table, level, filter_level, node,
+                          aggregation_type, capture_start, capture_end,
+                          value_expression(source_table, canonical_nodes)))
 
         available_metric_tables.append(metric_table)
 
@@ -345,6 +392,12 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         interval = calculate_interval(records)
         aggregates = _transform_query_result(records, level)
 
+        if metric_table in rate_sources:
+            aggregates = {
+                key: [value * interval for value in values]
+                for key, values in aggregates.items()
+            }
+
         # Parse timestamps if they're strings (from ClickHouse)
         timestamps = []
         for x in records:
@@ -364,6 +417,18 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
                 stacked = True
 
         metricEntry = metricMeta["metrics"][metric_table]
+
+        # Values that are counted once per instance on lower levels may
+        # overlap when summed up, e.g. UPI traffic is counted by both the
+        # sending and the receiving socket. levelScale corrects the
+        # aggregate on the affected levels.
+        level_scale = metricEntry.get("levelScale", {}).get(
+            level, 1) if isinstance(metricEntry, dict) else 1
+        if level_scale != 1:
+            aggregates = {
+                key: [value * level_scale for value in values]
+                for key, values in aggregates.items()
+            }
 
         raw_name = metricEntry["name"] if isinstance(
             metricEntry, dict) and "name" in metricEntry else metricEntry
@@ -459,45 +524,28 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
                         f"{trace_base['table']}-{jobId}-{level}-{name}")
                 })
 
-    # adjust unit and calculate statistics
-    per_second = unit.endswith("/s")
-    conversion_unit = None
+    # Select one display unit for all traces of this metric.
+    max_abs = max(
+        (abs(value) for trace in traces for value in trace["values"]
+         if value is not None and math.isfinite(value)),
+        default=0.0,
+    )
 
-    if any(map(unit.lower().__contains__, CONVERTABLE_UNITS)):
-        # calculate median of all non-zero values to establish a sensible unit for conversion
-        allValues = []
-        for res in traces:
-            allValues.extend(res["values"])
-
-        if len(allValues):
-            is_byte = "byte" in unit
-            non_zero_values = [v for v in allValues if v != 0]
-
-            if len(non_zero_values):
-                max_value = np.max(non_zero_values)
-
-                [_, u] = human_size_mem(max_value) if is_byte else human_size(
-                    max_value)
-
-                if is_byte:
-                    unit = f"{u}/s" if per_second else u
-                else:
-                    unit = f"{u.upper()}{unit.upper().replace('/S', '')}{'/s' if per_second else ''}"
-                conversion_unit = u
+    display_unit, unit_scale = select_display_unit(
+        unit, max_abs, metricMeta.get("displayPrefix", "iec"))
 
     values_by_metric = {}
-    # apply conversion and calculate statistics for each trace
+
     for entry in traces:
-        if conversion_unit:
+        if unit_scale != 1 or display_unit != unit:
             entry["rawValues"] = entry["values"]
             entry["values"] = [
-                human_size_mem_fixed(v, conversion_unit) if "byte"
-                in entry["unit"] else human_size_fixed(v, conversion_unit)
-                for v in entry["values"]
+                value / unit_scale for value in entry["rawValues"]
             ]
-        entry["statistics"] = calculate_statistics(entry["values"])
-        entry["unit"] = unit
 
+        entry["unit"] = display_unit
+        entry["unitScale"] = unit_scale
+        entry["statistics"] = calculate_statistics(entry["values"])
         values_by_metric.setdefault(entry["rawName"],
                                     []).append(entry["values"])
 
@@ -533,7 +581,9 @@ async def get_measurements(jobId,
     :param level: aggregation level
     :param node: node
     """
-    valkey_key = get_request_uri()
+    check_read_access(jobId)
+
+    valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
 
     if cache is not None:
@@ -557,6 +607,8 @@ async def export_json(jobId,
                       level="",
                       node="",
                       deciles=False):
+    check_read_access(jobId)
+
     result = await calculate_metrics(jobId, group, metric, level, node,
                                      deciles)
     if result is None: raise httpErrors.NotFound()
@@ -574,6 +626,8 @@ async def export_csv(jobId,
                      level="",
                      node="",
                      deciles=False):
+    check_read_access(jobId)
+
     if not group and not metric:
         if not level:
             # Temporarily set the level to job, if level is not given either
@@ -760,6 +814,8 @@ async def calculate_energy(jobId):
     :param jobId: ID of job
     """
 
+    check_read_access(jobId)
+
     result = {}
     energy_metrics = [
         "CPU Power", "Core Power", "DRAM Power", "FPGA Power", "GPU Power",
@@ -831,13 +887,15 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
     if not jobId and not jobIds:
         return METRICS, 200
 
-    valkey_key = get_request_uri()
+    check_read_access(jobIds if jobIds else [jobId])
+
+    valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
 
     if cache is not None:
         return cache, 200
 
-    jobIds = jobIds if jobIds else [jobId]
+    jobIds = [int(j) for j in (jobIds if jobIds else [jobId])]
 
     # prevent caching of unfinished jobs
     cacheable = jobs_cacheable(jobIds)
@@ -868,9 +926,12 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
 
             time_filters = []
             if capture_start:
-                time_filters.append(f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts >= '{capture_start.replace(tzinfo=None).isoformat()}'"
+                )
             if capture_end:
-                time_filters.append(f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
+                time_filters.append(
+                    f"ts <= '{capture_end.replace(tzinfo=None).isoformat()}'")
             time_clause = (" AND " +
                            " AND ".join(time_filters)) if time_filters else ""
 
@@ -932,9 +993,10 @@ async def get_available_metrics(jobId=None, jobIds=None, intersect=False):
                     available_min_level = min(
                         [LEVEL_MAPPING[x] for x in available_levels])
                     available[group][metricName] = {
-                        **metricInfo, "metrics":
-                        {k: v
-                         for k, v in metricInfo["metrics"].items()},
+                        **metricInfo, "metrics": {
+                            k: v
+                            for k, v in metricInfo["metrics"].items()
+                        },
                         "level_min":
                         dict_get_key(LEVEL_MAPPING, available_min_level)
                     }
@@ -1020,9 +1082,11 @@ async def get_roofline(jobIds=None):
     """
     Returns Roofline metrics for jobIds
 
-    Each job returns Peak Memory_bandwidth
-    and Peak, Median, Average of:
-    operational_intensity (SP/DP)
+    Each job returns the peak, median, average and total (whole job) of
+    operational intensity [FLOPs/byte] and performance [GFLOPS/s] for SP and
+    DP, calculated from the FLOP rate and the memory bandwidth on job level.
+    performance_per_node is the performance divided by the number of nodes of
+    the job, to be compared against the benchmarked peaks of a single node.
     """
 
     ids_args = request.args.get("jobIds") if jobIds is None else jobIds
@@ -1035,25 +1099,15 @@ async def get_roofline(jobIds=None):
         if s.strip()
     ]
 
-    valkey_key = get_request_uri()
+    if not all(j.isdigit() for j in job_Ids):
+        raise httpErrors.BadRequest("Invalid job id")
+
+    check_read_access(job_Ids)
+
+    valkey_key = f"{METRIC_UNIT_CACHE_VERSION}:{get_request_uri()}"
     cache = valkey.get(valkey_key)
     if cache is not None:
         return cache, 200
-
-    def _safe_float(v):
-        if v is None:
-            return None
-        if isinstance(v, (int, float)):
-            return float(v)
-        if isinstance(v, str):
-            s = v.strip()
-            if not s:
-                return None
-            try:
-                return float(s)
-            except Exception:
-                return None
-        return None
 
     def _pick_trace(traces, want_name):
         for t in traces or []:
@@ -1064,127 +1118,71 @@ async def get_roofline(jobIds=None):
                 return t
         return None
 
-    def _pick_raw_values(trace):
-        if not trace:
-            return []
-        vals = trace.get("rawValues")
-        if not isinstance(vals, list):
-            vals = trace.get("values", [])
-        out = []
-        for v in vals:
-            fv = _safe_float(v)
-            if fv is not None:
-                out.append(fv)
-        return out
+    def _zero_stats():
+        zero = {
+            "operational_intensity": 0.0,
+            "performance": 0.0,
+            "performance_per_node": 0.0
+        }
+        return {
+            "peak": dict(zero),
+            "median": dict(zero),
+            "average": dict(zero),
+            "total": dict(zero)
+        }
 
-    def _pick_volume_raw_values(trace):
-        if not trace:
-            return []
-        if isinstance(trace.get("rawValues"), list):
-            return _pick_raw_values(trace)
-        vals = _pick_raw_values(trace)
-        unit = (trace.get("unit") or "").strip().lower()
-        if unit in ("gb", "gbytes", "gbyte", "gib", "gibibyte"):
-            return [v * 1e9 for v in vals]
-        return vals
+    def _get_stats(flop_series, bandwidth_series, node_count):
+        """
+        Operational intensity is the ratio of two rates (FLOPS/s and bytes/s).
+        Both are normalised by LIKWID to the time their group was measured, so
+        the ratio does not depend on the sampling interval.
+        """
+        if not flop_series or not bandwidth_series:
+            return _zero_stats()
 
-    def _get_interval(*traces):
-        for tr in traces:
-            if not tr:
-                continue
-            iv = _safe_float(tr.get("interval"))
-            if iv is not None and iv > 0.0:
-                return iv
-        return None
+        n = min(len(flop_series), len(bandwidth_series))
 
-    def _get_stats(flop_series, bytes_series, interval_s):
-        if not flop_series or not bytes_series:
-            zero = {"operational_intensity": 0.0, "performance": 0.0}
-            return {
-                "peak": zero,
-                "median": zero,
-                "average": zero,
-                "total": zero
-            }
-
-        n = min(len(flop_series), len(bytes_series))
-        if not interval_s or interval_s <= 0.0:
-            zero = {"operational_intensity": 0.0, "performance": 0.0}
-            return {
-                "peak": zero,
-                "median": zero,
-                "average": zero,
-                "total": zero
-            }
-
-        points = []
-        total_flops = 0.0
-        total_bytes = 0.0
-
+        xs, ys, bws = [], [], []
         for i in range(n):
             f = flop_series[i]  # FLOPS/s
-            byt = bytes_series[i]  # bytes per interval
-            if f and byt and f > 0.0 and byt > 0.0:
-                y = f / 1e9  # GFLOPS/s
-                flops_i = f * interval_s  # FLOPs in interval
-                x = flops_i / byt  # FLOPs/byte
-                points.append((x, y))
-                total_flops += flops_i
-                total_bytes += byt
+            bw = bandwidth_series[i]  # bytes/s
+            if (f is None or bw is None or not math.isfinite(f)
+                    or not math.isfinite(bw) or f <= 0.0 or bw <= 0.0):
+                continue
+            xs.append(f / bw)  # FLOPs/byte
+            ys.append(f)
+            bws.append(bw)
 
-        if not points:
-            zero = {"operational_intensity": 0.0, "performance": 0.0}
+        if not xs:
+            return _zero_stats()
+
+        xs = np.asarray(xs, dtype=float)
+        ys = np.asarray(ys, dtype=float)
+        bws = np.asarray(bws, dtype=float)
+
+        def _point(oi, flops_per_s):
+            performance = float(flops_per_s) / 1e9  # GFLOPS/s
             return {
-                "peak": zero,
-                "median": zero,
-                "average": zero,
-                "total": zero
+                "operational_intensity": float(oi),
+                "performance": performance,
+                # node peaks are the ceilings of the model, therefore also
+                # provide the performance of an average node of the job
+                "performance_per_node": performance / node_count
             }
 
-        xs = np.fromiter((p[0] for p in points), dtype=float)
-        ys = np.fromiter((p[1] for p in points), dtype=float)
-
-        # peak by y
+        # peak by performance
         peak_idx = int(np.argmax(ys))
-        peak = {
-            "operational_intensity": float(xs[peak_idx]),
-            "performance": float(ys[peak_idx])
-        }
 
-        # median by y (closest to median(y))
-        y_med = float(np.median(ys))
-        med_idx = int(np.argmin(np.abs(ys - y_med)))
-        median = {
-            "operational_intensity": float(xs[med_idx]),
-            "performance": float(ys[med_idx])
-        }
-
-        # average (component-wise)
-        average = {
-            "operational_intensity": float(np.mean(xs)),
-            "performance": float(np.mean(ys))
-        }
-
-        # aggregate / total (global OI & global Performance)
-        if total_bytes > 0.0:
-            total_time = interval_s * len(points)  # seconds
-            global_oi = total_flops / total_bytes  # FLOPs/byte
-            global_perf = (total_flops / total_time) / 1e9  # GFLOPS/s
-            aggregate = {
-                "operational_intensity": float(global_oi),
-                "performance": float(global_perf)
-            }
-        else:
-            aggregate = {
-                "operational_intensity": float(np.mean(xs)),
-                "performance": float(np.mean(ys))
-            }
+        # median by performance (sample closest to the median)
+        med_idx = int(np.argmin(np.abs(ys - float(np.median(ys)))))
 
         return {
-            "peak": peak,
-            "median": median,
-            "average": average,
-            "total": aggregate
+            "peak": _point(xs[peak_idx], ys[peak_idx]),
+            "median": _point(xs[med_idx], ys[med_idx]),
+            # component-wise average
+            "average": _point(np.mean(xs), np.mean(ys)),
+            # whole job: all FLOPs / all bytes, equal sample weights
+            "total": _point(np.sum(ys) / np.sum(bws), np.mean(ys))
         }
 
     data, missing = {}, []
@@ -1203,8 +1201,8 @@ async def get_roofline(jobIds=None):
                 cpu_res, dict) else []
             sp_trace = _pick_trace(cpu_traces, "SP")
             dp_trace = _pick_trace(cpu_traces, "DP")
-            sp_flops = _pick_raw_values(sp_trace)
-            dp_flops = _pick_raw_values(dp_trace)
+            sp_flops = get_base_values(sp_trace)
+            dp_flops = get_base_values(dp_trace)
 
             if not sp_flops and not dp_flops:
                 missing.append(job_Id)
@@ -1216,25 +1214,25 @@ async def get_roofline(jobIds=None):
             continue
 
         try:
-            mem_res = await calculate_metrics(jobId, "memory", "Data Volume",
+            mem_res = await calculate_metrics(jobId, "memory", "Bandwidth",
                                               "job", "", False)
             mem_traces = mem_res.get("traces", []) if isinstance(
                 mem_res, dict) else []
-            mem_total_trace = _pick_trace(mem_traces, "total")
-            mem_bytes = _pick_volume_raw_values(mem_total_trace)
+            mem_bandwidth = get_base_values(_pick_trace(mem_traces, "total"))
         except Exception as e:
             logger.error(
-                "roofline_punkt: memory Data Volume failed for job %s: %s",
+                "roofline_punkt: memory Bandwidth failed for job %s: %s",
                 job_Id, e)
-            mem_total_trace = None
-            mem_bytes = []
+            mem_bandwidth = []
 
-        interval_s = _get_interval(sp_trace, dp_trace, mem_total_trace)
+        job = mongodb.getOne("jobs", {"jobId": jobId}) or {}
+        node_count = max(len(job.get("nodes") or {}), 1)
 
-        sp_pts4 = _get_stats(sp_flops, mem_bytes, interval_s)
-        dp_pts4 = _get_stats(dp_flops, mem_bytes, interval_s)
-
-        data[job_Id] = {"sp": sp_pts4, "dp": dp_pts4}
+        data[job_Id] = {
+            "sp": _get_stats(sp_flops, mem_bandwidth, node_count),
+            "dp": _get_stats(dp_flops, mem_bandwidth, node_count),
+            "nodes": node_count
+        }
 
     response = {"data": data}
     if missing:

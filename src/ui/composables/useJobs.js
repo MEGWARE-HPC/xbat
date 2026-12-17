@@ -8,10 +8,12 @@ export const useJobs = ({
 }) => {
     const filteredJobs = computed(() => {
         if (!hideUnfinished || !jobs.value) return jobs.value;
+
         return jobs.value.filter((job) => {
             // Preserve compatibility with legacy/imported jobs lacking jobInfo.
             if (!job?.jobInfo?.jobState)
                 return job?.processingFinalized !== false;
+
             return [
                 "done",
                 "failed",
@@ -44,13 +46,16 @@ export const useJobs = ({
         if (!_benchmarks.length || !filteredJobs.value.length) return [];
 
         let items = [];
+
         _benchmarks.forEach((b) => {
             if (!b.jobIds) return;
 
             b.jobIds.forEach((jobId) => {
                 // The benchmark contains all job IDs, including filtered jobs.
                 if (hideUnfinished && !(jobId in jobsById.value)) return;
+
                 const job = jobsById.value?.[jobId] || {};
+
                 const jobState = getJobState(
                     job.jobInfo?.jobState || [],
                     job.processingFinalized
@@ -59,11 +64,10 @@ export const useJobs = ({
                 items.push({
                     title: `Job ID ${jobId}`,
                     value: jobId,
-                    subtitle: `#${b.runNr} ${
-                        b.name
-                    } - <span class='font-italic'>${
-                        job.configuration?.jobscript?.variantName || "default"
-                    }</span> [iteration ${job.iteration ?? 0}]`,
+                    subtitle: `#${b.runNr} ${b.name} - `,
+                    variant:
+                        job.configuration?.jobscript?.variantName || "default",
+                    iteration: job.iteration ?? 0,
                     runNr: b.runNr,
                     state: jobState.value,
                     stateColor: jobState.color,

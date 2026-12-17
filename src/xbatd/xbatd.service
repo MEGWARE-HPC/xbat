@@ -6,7 +6,12 @@ After=network.target
 [Service]
 # In case LIKWID is not properly shut down
 Environment="LIKWID_FORCE=1"
-Environment="HOME=/tmp"
+# LIKWID requires a home directory, it must not be writable by other users
+StateDirectory=xbatd
+StateDirectoryMode=0700
+Environment="HOME=/var/lib/xbatd"
+# files created by the daemon (e.g. logs) are only accessible by root
+UMask=0077
 Type=simple
 Restart=no
 # enable access to msr registers for LIKWID
@@ -19,7 +24,9 @@ LimitNOFILE=65536
 
 # LD_LIBRARY_PATH for liblikwid and PATH for likwid-accessD binary
 ExecStartPre=sysctl -w kernel.sched_rt_runtime_us=-1
-ExecStart=/bin/bash -c "PATH=$PATH:/usr/local/share/xbatd/sbin LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib:/usr/lib64:/usr/local/share/xbatd/lib:/usr/local/share/xbatd/lib64 chrt -r 99 /usr/libexec/xbatd"
+ExecStart=/bin/bash -c "PATH=$PATH:/usr/local/share/xbatd/sbin LD_LIBRARY_PATH=/usr/local/lib:/usr/lib64:/usr/local/share/xbatd/lib:/usr/local/share/xbatd/lib64 chrt -r 99 /usr/libexec/xbatd"
+# restore default realtime throttling
+ExecStopPost=-sysctl -w kernel.sched_rt_runtime_us=950000
 
 # Alternative for chrt that does not work as reliably as the above
 #ExecStart=/bin/bash -c "PATH=$PATH:/usr/local/share/xbatd/sbin LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib:/usr/lib64:/usr/local/share/xbatd/lib:/usr/local/share/xbatd/lib64 /usr/bin/nice -n -20 /usr/libexec/xbatd"

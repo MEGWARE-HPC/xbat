@@ -12,6 +12,10 @@ USER_IN_FILE="/etc/xbat/clickhouse/users/users.xml.in"
 USER_OUT_FILE="/etc/xbat/clickhouse/users/users.xml"
 
 if [[ -f "$USER_IN_FILE" ]]; then
+    # the generated file contains credentials and must only be readable by the service user (owner of xbat.conf)
+    OWNER=$(stat -c '%U:%G' /etc/xbat/xbat.conf)
+    touch "$USER_OUT_FILE" && chown "$OWNER" "$USER_OUT_FILE" && chmod 640 "$USER_OUT_FILE"
+
     sed -e "s/#PASSWORD#/${CLICKHOUSE_PASSWORD}/g" \
         -e "s/#DAEMON_PASSWORD#/${CLICKHOUSE_DAEMON_PASSWORD}/g" \
         "$USER_IN_FILE" > "$USER_OUT_FILE"

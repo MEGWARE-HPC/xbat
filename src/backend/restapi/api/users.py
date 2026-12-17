@@ -4,10 +4,11 @@ from shared import httpErrors
 from shared.auth import encrypt_pw
 from shared.mongodb import MongoDB
 from backend.restapi.user_helper import get_user_from_token, get_user_projects
+from backend.restapi.utils.users import require_privileged_user
 
 db = MongoDB()
 
-PATCHABLE_FIELDS = ['user_type', 'blocked']
+ASSIGNABLE_USER_TYPES = ('guest', 'user', 'manager', 'admin')
 
 USER_EXCLUDE = {"password": False, "_id": False}
 
@@ -48,6 +49,9 @@ def patch(user_name):
     :param user_name: name of user
     :return: updated user
     """
+    actor = require_privileged_user()
+    is_admin = actor["user_type"] == "admin"
+
     data = request.get_json()
     patchData = {}
 
@@ -57,13 +61,26 @@ def patch(user_name):
         raise httpErrors.NotFound("User not found")
 
     if user["user_type"] == "admin" or user["user_type"] == "demo":
+        # internal accounts may only be modified by an admin
+        if not is_admin:
+            raise httpErrors.Forbidden()
         if "password" in data:
+            if not isinstance(data["password"], str) or not len(
+                    data["password"]):
+                raise httpErrors.BadRequest("Invalid password")
             patchData["password"] = encrypt_pw(data["password"])
     else:
-        for field in PATCHABLE_FIELDS:
-            if field in data:
-                if isinstance(data[field], bool) or len(data[field]):
-                    patchData[field] = data[field]
+        if "user_type" in data:
+            if data["user_type"] not in ASSIGNABLE_USER_TYPES:
+                raise httpErrors.BadRequest("Invalid user type")
+            # only an admin may grant admin permissions
+            if data["user_type"] == "admin" and not is_admin:
+                raise httpErrors.Forbidden()
+            patchData["user_type"] = data["user_type"]
+        if "blocked" in data:
+            if not isinstance(data["blocked"], bool):
+                raise httpErrors.BadRequest("Invalid value for blocked")
+            patchData["blocked"] = data["blocked"]
 
     if not bool(patchData):
         raise httpErrors.BadRequest("No valid fields to update")
@@ -73,7 +90,7 @@ def patch(user_name):
         db.updateOne("clients", {"client_id": "wf_" + user_name}, {
             "$set": {
                 "default_scopes":
-                app.config["security_roles"][patchData["user_type"]]
+                " ".join(app.config["security_roles"][patchData["user_type"]])
             }
         })
 

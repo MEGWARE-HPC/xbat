@@ -10,7 +10,7 @@
                     entry.title
                 }}</v-col>
                 <v-col md="6" sm="12" class="entry value">
-                    <span v-html="entry.value"></span>
+                    <span>{{ entry.value }}</span>
                     <InlineEdit
                         :modelValue="entry.value"
                         v-if="entry.editable"

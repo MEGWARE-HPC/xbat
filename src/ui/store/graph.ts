@@ -13,6 +13,10 @@ import type {
 import { useEventBus } from "@vueuse/core";
 import { deepEqual } from "~/utils/misc";
 import type { NodeMap } from "~/repository/modules/nodes";
+import type {
+    RooflineJob,
+    RooflineStatistic
+} from "~/repository/modules/metrics";
 import { Mutex } from "async-mutex";
 
 const createAccessString = (p: GraphQuery) => {
@@ -45,7 +49,7 @@ export type GraphQueryRoofline = {
     // queries: GraphQuery[];
     plotSP: boolean;
     plotDP: boolean;
-    plotBy: "peak" | "median" | "average";
+    plotBy: RooflineStatistic;
     plotFlops: string[];
     crossCompare: boolean;
 };
@@ -119,12 +123,13 @@ export interface StoreGraphReturnDefault extends StoreGraphReturnBase {
 
 export interface StoreGraphReturnRoofline extends StoreGraphReturnBase {
     query: Ref<GraphQueryRoofline>;
-    generateQueries: () => GraphQuery[];
     benchmarks: Ref<NodeBenchmarks>;
 }
 
 export const useGraphStore = defineStore("graph", () => {
     const measurements = new Map<string, GraphRawData>();
+    // roofline statistics by jobId as calculated by the backend
+    const rooflines = new Map<number, RooflineJob>();
 
     const graphs = ref<Record<string, StoreGraph | StoreGraphRoofline>>({});
 
@@ -170,7 +175,34 @@ export const useGraphStore = defineStore("graph", () => {
         return !!result.traces?.length;
     };
 
+    const fetchRoofline = async (
+        jobIds: number[],
+        refresh: boolean = false
+    ): Promise<void> => {
+        if (import.meta.server) return;
+
+        const { $api } = useNuxtApp();
+
+        const pending = [...new Set(jobIds)].filter(
+            (jobId) => refresh || !rooflines.has(jobId)
+        );
+        if (!pending.length) return;
+
+        const result = await $api.metrics.getRoofline(pending);
+        if (!result?.data) return;
+
+        Object.entries(result.data).forEach(([jobId, roofline]) => {
+            rooflines.set(parseInt(jobId), roofline);
+        });
+    };
+
+    const getRoofline = (jobId: number): RooflineJob | null => {
+        return rooflines.get(jobId) || null;
+    };
+
     const bustCache = (jobIds: number[]) => {
+        jobIds.forEach((jobId) => rooflines.delete(jobId));
+
         measurements.forEach((_value, key) => {
             if (jobIds.some((jobId) => key.startsWith(`${jobId}.`))) {
                 measurements.delete(key);
@@ -443,46 +475,15 @@ export const useGraphStore = defineStore("graph", () => {
             id: string,
             graphRef: Ref<StoreGraphRoofline>
         ) => {
-            // Not using computed (in combination with watcher) for better manual control
-            const generateQueries = (): GraphQuery[] => {
-                let queries: GraphQuery[] = [];
-                const jobIds = graphRef.value.query.jobIds;
-                jobIds.forEach((jobId) => {
-                    const jobNodes = Object.keys(graphRef.value.nodes[jobId]);
-                    if (!jobNodes?.length) return;
-                    // Note that jobNodes[0] might be different than the reference node used in the query
-                    // The reference node provides the peak values while the jobNodes[0] is used for the actual data
-                    queries.push(
-                        createQuery(jobId, "cpu", "FLOPS", "node", jobNodes[0]),
-                        createQuery(
-                            jobId,
-                            "memory",
-                            "Data Volume",
-                            "node",
-                            jobNodes[0]
-                        )
-                    );
-                });
-                return queries;
-            };
             const updateData = async () => {
                 if (!graphRef.value) registerGraph(id, type);
 
                 graphRef.value.loading = true;
 
-                const queries = generateQueries();
-
-                let res: boolean[] = [];
+                // Use mutex as updateData might be triggered multiple times.
                 await mutex.runExclusive(async () => {
-                    res = await Promise.all(
-                        queries.map((x) => fetchMeasurements(x))
-                    );
+                    await fetchRoofline(graphRef.value.query.jobIds);
                 });
-
-                if (res?.includes(false)) {
-                    graphs.value[id].loading = false;
-                    return;
-                }
 
                 updateGraph();
             };
@@ -505,8 +506,7 @@ export const useGraphStore = defineStore("graph", () => {
                         graphRef.value.benchmarks = value;
                     }
                 }),
-                updateData,
-                generateQueries
+                updateData
             };
         };
 
@@ -591,6 +591,8 @@ export const useGraphStore = defineStore("graph", () => {
         measurements,
         fetchMeasurements,
         getMeasurements,
+        fetchRoofline,
+        getRoofline,
         bustCache,
         cacheClearEvent,
         createQuery,

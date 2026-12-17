@@ -43,140 +43,140 @@
     "MEM": {
         "Memory read bandwidth": {
             "name": "mem_r_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Memory read data volume": {
             "name": "mem_r_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "Memory load bandwidth": {
             "name": "mem_l_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Memory load data volume": {
             "name": "mem_l_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "Memory write bandwidth": {
             "name": "mem_w_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Memory write data volume": {
             "name": "mem_w_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "Memory evict bandwidth": {
             "name": "mem_e_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Memory evict data volume": {
             "name": "mem_e_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "Memory bandwidth": {
             "name": "mem_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Memory data volume": {
             "name": "mem_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         }
     },
     "HBM": {
         "HBM read bandwidth": {
             "name": "hbm_r_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "HBM read data volume": {
             "name": "hbm_r_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "HBM write bandwidth": {
             "name": "hbm_w_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "HBM write data volume": {
             "name": "hbm_w_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "HBM bandwidth": {
             "name": "hbm_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "HBM data volume": {
             "name": "hbm_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         }
     },
     "UPI": {
         "Received data bandwidth": {
             "name": "upi_r_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Received data volume": {
             "name": "upi_r_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "Sent data bandwidth": {
             "name": "upi_t_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Sent data volume": {
             "name": "upi_t_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         },
         "Total data bandwidth": {
             "name": "upi_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Total data volume": {
             "name": "upi_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         }
     },
     "MEMREAD": {
         "Memory read bandwidth": {
             "name": "mem_r_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Memory read data volume": {
             "name": "mem_r_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         }
     },
     "MEMWRITE": {
         "Memory write bandwidth": {
             "name": "mem_r_bw",
-            "scale": 1048576,
+            "byteUnit": "B/s",
             "level": "socket"
         },
         "Memory write data volume": {
             "name": "mem_r_vol",
-            "scale": 1073741824,
+            "byteUnit": "B",
             "level": "socket"
         }
     },
@@ -301,61 +301,61 @@
     "L2": {
         "L2D load bandwidth": {
             "name": "l2d_l_bw",
-            "scale": 1048576
+            "byteUnit": "B/s"
         },
         "L2D load data volume": {
             "name": "l2d_l_vol",
-            "scale": 1073741824
+            "byteUnit": "B"
         },
         "L2D evict bandwidth": {
             "name": "l2d_e_bw",
-            "scale": 1048576
+            "byteUnit": "B/s"
         },
         "L2D evict data volume": {
             "name": "l2d_e_vol",
-            "scale": 1073741824
+            "byteUnit": "B"
         },
         "L2 bandwidth": {
             "name": "l2_bw",
-            "scale": 1048576
+            "byteUnit": "B/s"
         },
         "L2 data volume": {
             "name": "l2_vol",
-            "scale": 1073741824
+            "byteUnit": "B"
         }
     },
     "L3": {
         "L3 load bandwidth": {
             "name": "l3_l_bw",
-            "scale": 1048576
+            "byteUnit": "B/s"
         },
         "L3 load data volume": {
             "name": "l3_l_vol",
-            "scale": 1073741824
+            "byteUnit": "B"
         },
         "L3 evict bandwidth": {
             "name": "l3_e_bw",
-            "scale": 1048576
+            "byteUnit": "B/s"
         },
         "L3 evict data volume": {
             "name": "l3d_e_vol",
-            "scale": 1073741824
+            "byteUnit": "B"
         },
         "L3|MEM evict bandwidth": {
             "name": "l3_mem_e_bw",
-            "scale": 1048576
+            "byteUnit": "B/s"
         },
         "L3|MEM evict data volume": {
             "name": "l3_mem_e_vol",
-            "scale": 1073741824
+            "byteUnit": "B"
         },
         "L3 bandwidth": {
             "name": "l3_bw",
-            "scale": 1048576
+            "byteUnit": "B/s"
         },
         "L3 data volume": {
             "name": "l3_vol",
-            "scale": 1073741824
+            "byteUnit": "B"
         }
     },
     "CYCLE_ACTIVITY": {

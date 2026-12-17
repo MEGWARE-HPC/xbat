@@ -41,7 +41,9 @@ xbat daemon
 %define BUILD_SHARE %{buildroot}/usr/local/share/xbatd
 %define SYSTEMD %{buildroot}/etc/systemd/system
 %define LOG %{buildroot}/var/log/xbatd
+%define CONFIG %{buildroot}%{_sysconfdir}/xbatd
 %define LDSOCONF %{buildroot}/etc/ld.so.conf.d
+%define CONF %{buildroot}/etc/xbatd
 
 mkdir -p %{LIB} %{LIB64} %{INCLUDE}
 
@@ -69,7 +71,10 @@ mkdir -p \
   %{BUILD_SHARE} \
   %{SYSTEMD} \
   %{LOG} \
+  %{CONF} \
   %{LDSOCONF}
+
+install -d -m 0700 %{CONFIG}
 
 cp -r /usr/local/share/xbatd/* %{BUILD_SHARE}
 
@@ -80,7 +85,9 @@ DESTDIR=%{buildroot} cmake --install build
 %{_libexecdir}/xbatd
 /usr/local/share/xbatd
 /etc/systemd/system/xbatd.service
-%dir /var/log/xbatd
+%attr(0700,root,root) %dir %{_sysconfdir}/xbatd
+%attr(0700,root,root) %dir /var/log/xbatd
+%attr(0700,root,root) %dir /etc/xbatd
 
 %post
 /sbin/ldconfig || /usr/sbin/ldconfig || true
