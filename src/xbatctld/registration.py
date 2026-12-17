@@ -10,7 +10,7 @@ from shared.date import get_current_datetime
 from xbatctld.processing import Observation, process
 from xbatctld.slurm import SlurmConnector, LookupStatus, LookupResult, REFRESH_TIMER
 from xbatctld.job_states import get_terminal_state, normalize_job_states, parse_job_time
-from xbatctld.job_identity import resolve_identity, latest_accounting_record
+from xbatctld.job_identity import resolve_identity, latest_accounting_record, attempt_changed
 
 logger = logging.getLogger("xbatctld")
 db = MongoDB()
@@ -328,13 +328,14 @@ class ProcessingCoordinator:
 
                 return Observation(previous, previous_identity, True)
 
-        # The persisted terminal state may still be valid even when
-        # fresh accounting evidence is temporarily unavailable.
+        # Retain the fingerprint of an already finalized attempt to distinguish
+        # repeated observations from conflicting accounting evidence.
         previous_fingerprint = None
 
-        if observation is not None and job.get("processingFinalized") is True:
+        if job.get("processingFinalized") is True:
             previous = job.get("jobInfo") or {}
             previous_identity = resolve_identity(benchmark, job, previous)
+
             if previous_identity is not None:
                 previous_fingerprint = _fingerprint(previous,
                                                     previous_identity)
@@ -343,10 +344,19 @@ class ProcessingCoordinator:
         identity = (resolve_identity(benchmark, job, candidate, history)
                     if candidate else None)
 
+        changed_attempt = (identity is not None
+                           and attempt_changed(job, identity))
+
         if identity is None or not _terminal_ready(
                 candidate, now, allow_preempted=True):
             self.accounting_seen.pop(key, None)
             self._retry(key, clock)
+
+            # A validated new attempt invalidates the previously finalized
+            # attempt even when its terminal state is not yet confirmed.
+            if (controller.status is LookupStatus.NOT_FOUND
+                    and changed_attempt):
+                return Observation(candidate, identity, False)
 
             # Missing accounting evidence is not a new execution attempt.
             # Keep the existing terminal marker, but require a fresh recheck.
@@ -386,6 +396,13 @@ class ProcessingCoordinator:
         # invalidate its persisted terminal state or restart closing verification.
         if observation is not None and previous_fingerprint == fingerprint:
             return None
+
+        # Persist newly identified attempts and conflicting terminal evidence
+        # without bypassing the second accounting confirmation.
+        if (controller.status is LookupStatus.NOT_FOUND and
+            (changed_attempt or (previous_fingerprint is not None
+                                 and previous_fingerprint != fingerprint))):
+            return Observation(candidate, identity, False)
 
         return observation
 
