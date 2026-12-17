@@ -58,6 +58,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - DRAM bandwidth benchmark being inflated by cache hits; it now uses a converging working set far larger than the caches and one thread per physical core, and all nodes are benchmarked again
 - Ethernet and InfiniBand rates being calculated with the configured instead of the measured time between both counter reads
 - LIKWID bandwidths and data volumes recorded by older xbatd versions being displayed too high after the correction of the unit scaling (#248); they are now corrected when queried
+- improved job processing and Slurm state reconciliation to correctly handle short-lived CLI jobs, requeued jobs, and previously missed job state transitions (#186)
 
 ### Security
 
