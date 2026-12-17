@@ -315,17 +315,15 @@ const {
     error: refreshDataError,
     refresh: refreshData
 } = await useAsyncData(`benchmark-data:${runNr.value}`, async () => {
-    const [benchmarkResult, jobsResult] = await Promise.allSettled([
-        $api.benchmarks.get(runNr.value),
-        $api.jobs.get(runNr.value)
-    ]);
+    // Read the benchmark first. A terminal benchmark must have
+    // completed job processing before the jobs are retrieved.
+    const benchmarkResult = await $api.benchmarks.get(runNr.value);
 
-    if (benchmarkResult.status === "rejected") throw benchmarkResult.reason;
-    if (jobsResult.status === "rejected") throw jobsResult.reason;
+    const jobsResult = await $api.jobs.get(runNr.value);
 
     return {
-        benchmark: benchmarkResult.value?.data,
-        jobs: jobsResult.value?.data ?? []
+        benchmark: benchmarkResult?.data,
+        jobs: jobsResult?.data ?? []
     };
 });
 
@@ -371,22 +369,49 @@ const getJobPhase = (job) => {
     return null;
 };
 
+const getJobAttempt = (job) => {
+    const identity = job.processingIdentity;
+
+    return JSON.stringify([
+        identity?.submitTime ?? job.jobInfo?.submitTime ?? null,
+        identity?.restartCount ?? 0
+    ]);
+};
+
 watch(
-    jobs,
-    (items) => {
+    [jobs, () => benchmark.value?.state],
+    ([items, benchmarkState]) => {
+        const benchmarkFinished = terminalStates.has(benchmarkState);
+
         for (const job of items) {
             const id = Number(job.jobId);
             const phase = getJobPhase(job);
+
             if (!id || !phase) continue;
 
+            const attempt = getJobAttempt(job);
             const previous = jobLifecycles[id];
-            if (previous?.phase === phase) continue;
 
-            // Change the cache revision on completion or requeue.
+            if (
+                previous?.phase === phase &&
+                previous.attempt === attempt &&
+                previous.benchmarkFinished === benchmarkFinished
+            ) {
+                continue;
+            }
+
+            // Invalidate cached job details on completion, requeue,
+            // execution attempt changes or final benchmark completion.
             const revision = previous
                 ? previous.revision + 1
                 : Number(phase === "terminal");
-            jobLifecycles[id] = { phase, revision };
+
+            jobLifecycles[id] = {
+                phase,
+                attempt,
+                benchmarkFinished,
+                revision
+            };
         }
     },
     { immediate: true, flush: "sync" }
