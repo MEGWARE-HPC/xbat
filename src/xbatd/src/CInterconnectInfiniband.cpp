@@ -54,6 +54,7 @@ int CInterconnectInfiniband::measure() {
 
         if (readInfiniband(previous) != 0)
             return 1;
+        const auto readStart = std::chrono::steady_clock::now();
 
         sleepUntilIntervalEnd();
 
@@ -63,26 +64,32 @@ int CInterconnectInfiniband::measure() {
         if (readInfiniband(current) != 0)
             return 1;
 
-        calculateUsage(previous, current);
+        // The counters cover the time between both reads, which is shorter than the interval
+        // whenever the measurement started late.
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - readStart;
+
+        calculateUsage(previous, current, elapsed.count());
 
         intervalCleanup();
     }
     return 0;
 }
 
-void CInterconnectInfiniband::calculateUsage(std::map<std::string, uint64_t> &previous, std::map<std::string, uint64_t> &current) {
+void CInterconnectInfiniband::calculateUsage(std::map<std::string, uint64_t> &previous, std::map<std::string, uint64_t> &current, double elapsedSeconds) {
+    if (!(elapsedSeconds > 0.0))
+        return;
+
     std::map<std::string, uint64_t> difference;
     for (auto &entry : current) {
         std::string key = entry.first;
         difference[key] = current[key] - previous[key];
     }
 
-    double intervalS = interval / 1000;
     for (auto &entry : difference) {
         if (!metricInfo.count(entry.first)) continue;
 
         auto meta = metricInfo[entry.first];
-        double value = (entry.second / intervalS) * meta.scale;
+        double value = (entry.second / elapsedSeconds) * meta.scale;
 
         dataQueue->push(CQueue::BasicMeasurement<double>{meta.label, "node", value, intervalEnd});
     }

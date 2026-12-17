@@ -10,7 +10,7 @@ This release contains many breaking changes and improvements. Please refer to th
 
 - configuration validator via `./setup.sh validate` to check for issues with the configuration
 - database migrations via `./setup.sh migrate` for ClickHouse
-- configuration for xbatd can be generated with `./setup.sh generate-xbatd-conf [--stdout]`
+- configuration for xbatd can be generated with `./setup.sh generate-xbatd-conf`, with support for custom output paths, overwrite protection and secure file handling (#276)
 - script to export and import all benchmarks
 - xbatd support for el10 (#178) and optimized build process
 
@@ -49,6 +49,15 @@ This release contains many breaking changes and improvements. Please refer to th
 - delayed graph initialization for pending jobs (#273)
 - xbatd hanging during log rotation due to a known Boost.Log issue (#275)
 - group id of users not being stored correctly
+- corrected LIKWID SI/IEC scaling for memory bandwidth, data volume, and system benchmarks (#248)
+- unified measurement units across graphs, statistics, Roofline ceilings, and CSV export (#248)
+- LIKWID data volumes only covering the time slot of their performance group instead of the whole measurement interval; they are now derived from the corresponding bandwidth
+- operational intensity of the Roofline model being calculated from data volumes of a single time slot; the UI now uses the Roofline API endpoint, which additionally provides the per-node performance and a `total` statistic
+- UPI bandwidth and data volume totals counting every transfer twice on node and job level
+- unit of SSE operations (UOPS/s instead of UOPS) and missing unit and description of the stall count
+- DRAM bandwidth benchmark being inflated by cache hits; it now uses a converging working set far larger than the caches and one thread per physical core, and all nodes are benchmarked again
+- Ethernet and InfiniBand rates being calculated with the configured instead of the measured time between both counter reads
+- LIKWID bandwidths and data volumes recorded by older xbatd versions being displayed too high after the correction of the unit scaling (#248); they are now corrected when queried
 
 ### Security
 
