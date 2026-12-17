@@ -42,24 +42,29 @@ def record_failed_login(username):
 
 DAEMON_CLIENT_ID = "xbatd"
 VALID_USERNAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$")
-# resolved at import time: get_tokeninfo runs in the connexion security middleware,
-# which is outside of the flask application context
-SECURITY_ROLES = app.config["security_roles"]
+# get_tokeninfo runs in the connexion security middleware, which is outside of the
+# flask application context, keep a reference to the app to push the context there
+FLASK_APP = app._get_current_object()
 
 
 def get_user_scopes(user):
     """Scopes are always derived from the current role of the user."""
-    return list(SECURITY_ROLES.get(user.user_type, []))
+    return list(app.config["security_roles"].get(user.user_type, []))
 
 
 def get_tokeninfo(access_token):
     """
-    Get allowed scopes for token.
+    Get allowed scopes for token within the flask application context.
     Returns None is invalid, revoked or expired, which triggers an OAuthResponseProblem
 
     :param access_token: access token.
     :return: dictionary with scopes and client id or None
     """
+    with FLASK_APP.app_context():
+        return _get_tokeninfo(access_token)
+
+
+def _get_tokeninfo(access_token):
     token = Token.load_token(access_token=access_token)
     if not token or not token.is_access_token_active():
         return None
