@@ -353,10 +353,21 @@ const terminalStates = new Set([
 const jobLifecycles = shallowReactive({});
 
 const getJobPhase = (job) => {
-    const states = job.jobInfo?.jobState ?? [];
-    if (states.includes("PENDING") || states.includes("RUNNING"))
+    const state = getJobState(
+        job.jobInfo?.jobState ?? [],
+        job.processingFinalized
+    ).value;
+
+    if (terminalStates.has(state)) return "terminal";
+
+    if (
+        job.processingFinalized === false ||
+        state === "pending" ||
+        state === "running"
+    ) {
         return "active";
-    if (terminalStates.has(getJobState(states).value)) return "terminal";
+    }
+
     return null;
 };
 
