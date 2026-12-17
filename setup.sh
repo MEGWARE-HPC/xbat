@@ -81,9 +81,18 @@ check_prerequisites() {
 
 build_docker_images() {
     log_info "Building docker images..."
-    "$EXECUTOR" build -t xbat_nginx -f ./docker/nginx.dockerfile .
-    "$EXECUTOR" build -t xbat_backend -f ./docker/backend.dockerfile .
-    "$EXECUTOR" build -t xbat_ctld -f ./docker/xbatctld.dockerfile .
+    # Raise the open-file limit for builds: on hosts with many cores, uv's parallel
+    # bytecode compilation can exhaust a low default (EMFILE). Use the host's hard
+    # limit (capped) so rootless podman does not reject the value.
+    local nofile
+    nofile=$(ulimit -Hn)
+    if [[ "$nofile" == "unlimited" || "$nofile" -gt 65535 ]]; then
+        nofile=65535
+    fi
+    local build_opts=(--ulimit "nofile=${nofile}:${nofile}")
+    "$EXECUTOR" build "${build_opts[@]}" -t xbat_nginx -f ./docker/nginx.dockerfile .
+    "$EXECUTOR" build "${build_opts[@]}" -t xbat_backend -f ./docker/backend.dockerfile .
+    "$EXECUTOR" build "${build_opts[@]}" -t xbat_ctld -f ./docker/xbatctld.dockerfile .
 }
 
 prepare_directories() {
