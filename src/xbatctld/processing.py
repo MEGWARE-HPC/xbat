@@ -384,7 +384,8 @@ def _collect_optional_artifacts(job,
             _update_gui_timestamps(updates, directories, job["jobId"], info,
                                    owner)
 
-            updates = _changed_fields(job, updates)
+            if not changed:
+                updates = _changed_fields(job, updates)
 
             if updates:
                 db.updateOne("jobs", _job_filter(job), {"$set": updates})

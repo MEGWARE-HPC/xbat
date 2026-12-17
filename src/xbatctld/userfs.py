@@ -140,7 +140,7 @@ except (OSError, ValueError):
 """
 
     result = _run(uid, gid, [
-        sys.executable, "-I", "-c", script,
+        sys.executable, "-I", "-S", "-c", script,
         str(path),
         str(MAX_READ_BYTES), "" if not_before is None else str(not_before),
         "" if root is None else str(root)
