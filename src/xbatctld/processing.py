@@ -423,7 +423,12 @@ def _collect_optional_artifacts(job,
                        exc_info=True)
 
 
-def process(benchmark, jobs, observations, *, allow_finalize=True):
+def process(benchmark,
+            jobs,
+            observations,
+            *,
+            allow_finalize=True,
+            owner_cache=None):
     """Persist core observations, collect optional artifacts, finalize benchmark.
 
     Return only terminal observations successfully persisted to MongoDB.
@@ -432,6 +437,9 @@ def process(benchmark, jobs, observations, *, allow_finalize=True):
     run_nr = benchmark["runNr"]
     job_ids = benchmark.get("jobIds") or []
     cli = bool(benchmark.get("cli"))
+
+    if owner_cache is None:
+        owner_cache = {}
 
     terminal = {}
     pending_finalization = []
@@ -488,7 +496,6 @@ def process(benchmark, jobs, observations, *, allow_finalize=True):
     if artifact_work:
         # Resolve the current host identity instead of trusting stored
         # MongoDB UID/GID or home directory information.
-        owner_cache = {}
 
         for job, info, changed, finalized, identity in artifact_work:
             try:

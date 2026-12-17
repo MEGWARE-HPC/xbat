@@ -365,6 +365,10 @@ class ProcessingCoordinator:
         completed = self._completed_results(snapshot, clock)
         counts = Counter(i for _, jobs in candidates for i in jobs)
         requests = []
+
+        # Share resolved host identities within this cycle only.
+        owner_cache = {}
+
         for benchmark, jobs in candidates:
             run = benchmark["runNr"]
             verification = self.closing.get(run)
@@ -453,7 +457,8 @@ class ProcessingCoordinator:
                     persisted_terminal = process(benchmark,
                                                  jobs,
                                                  observations,
-                                                 allow_finalize=allow_finalize)
+                                                 allow_finalize=allow_finalize,
+                                                 owner_cache=owner_cache)
                     for job_id, observation in persisted_terminal.items():
                         self.slurm.remember_terminal_job(observation.info)
                         if verification is not None and job_id in fresh:
