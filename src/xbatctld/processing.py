@@ -198,9 +198,13 @@ def _persist_job(job, observation, cli):
     merged = _merge_job_info(job.get("jobInfo"), info, changed)
 
     updates = {
-        "jobInfo": merged,
-        "processingIdentity": identity,
-        "processingFinalized": observation.finalized
+        "jobInfo":
+        merged,
+        "processingIdentity":
+        identity,
+        "processingFinalized":
+        (observation.finalized and job.get("processingFinalized") is True
+         and not changed)
     }
 
     if changed:
@@ -226,6 +230,21 @@ def _persist_job(job, observation, cli):
         return None
 
     return merged, changed
+
+
+def _publish_finalized(job, observation):
+    """Publish finalization only for the execution attempt just processed."""
+
+    query = _job_filter(job)
+
+    query.update({
+        f"processingIdentity.{key}": value
+        for key, value in observation.identity.items()
+    })
+
+    return db.updateOne("jobs", query, {"$set": {
+        "processingFinalized": True
+    }}) is not None
 
 
 def _update_cli_metadata(benchmark, info):
@@ -415,6 +434,7 @@ def process(benchmark, jobs, observations, *, allow_finalize=True):
     cli = bool(benchmark.get("cli"))
 
     terminal = {}
+    pending_finalization = []
     artifact_work = []
 
     if not job_ids:
@@ -454,7 +474,10 @@ def process(benchmark, jobs, observations, *, allow_finalize=True):
             continue
 
         if observation.finalized:
-            terminal[job_id] = observation
+            if job.get("processingFinalized") is True and not changed:
+                terminal[job_id] = observation
+            else:
+                pending_finalization.append((job, observation))
 
         if (not job.get("processingFinalized") or not observation.finalized
                 or changed or (all_confirmed and allow_finalize)
@@ -514,6 +537,20 @@ def process(benchmark, jobs, observations, *, allow_finalize=True):
                     "Could not collect optional artifacts for job %d",
                     job["jobId"],
                     exc_info=True)
+
+    for job, observation in pending_finalization:
+        try:
+            if _publish_finalized(job, observation):
+                terminal[job["jobId"]] = observation
+            else:
+                logger.warning(
+                    "Could not publish finalization for job %d; will retry",
+                    job["jobId"])
+
+        except Exception:
+            logger.exception(
+                "Could not publish finalization for job %d; will retry",
+                job["jobId"])
 
     if not allow_finalize or len(terminal) != len(job_ids):
         return terminal

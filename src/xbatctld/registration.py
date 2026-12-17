@@ -9,7 +9,7 @@ from shared.mongodb import MongoDB
 from shared.date import get_current_datetime
 from xbatctld.processing import Observation, process
 from xbatctld.slurm import SlurmConnector, LookupStatus, LookupResult, REFRESH_TIMER
-from xbatctld.job_states import get_terminal_state, parse_job_time
+from xbatctld.job_states import get_terminal_state, normalize_job_states, parse_job_time
 from xbatctld.job_identity import resolve_identity, latest_accounting_record
 
 logger = logging.getLogger("xbatctld")
@@ -108,14 +108,22 @@ def _terminal_ready(info, now, allow_preempted=False):
             and end <= now - FINALIZATION_GRACE)
 
 
+def _preempted_ready(info, now):
+    """Check whether a preempted attempt is ready for accounting confirmation."""
+
+    return (normalize_job_states(info.get("jobState")) == ["PREEMPTED"]
+            and _terminal_ready(info, now, allow_preempted=True))
+
+
 def _controller_observation(benchmark, job, info, now, history=()):
     identity = resolve_identity(benchmark, job, info, history, controller=True)
     if identity is None:
         return None
     if get_terminal_state(info.get("jobState"),
                           allow_preempted=True) is not None:
-        # Do not publish a terminal state before cleanup grace. PREEMPTED
-        # must be reconciled via accounting after the job leaves the controller.
+        # Do not publish a terminal state before cleanup grace.
+        # PREEMPTED requires accounting confirmation after the job
+        # leaves the live queue, even if the controller retains its record.
         if not _terminal_ready(info, now):
             return Observation(info, identity, False)
         return Observation(info, identity, True)
@@ -153,11 +161,11 @@ def _run_lookup_batch(slurm, requests, cancelled):
                      result.status.name)
         controllers[request.key] = result
         if result.status is LookupStatus.NOT_FOUND or (
-                result.status is LookupStatus.FOUND
-                and resolve_identity(request.benchmark,
-                                     request.job,
-                                     result.data,
-                                     controller=True) is None):
+                result.status is LookupStatus.FOUND and
+            (_preempted_ready(result.data, get_current_datetime())
+             or resolve_identity(
+                 request.benchmark, request.job, result.data, controller=True)
+             is None)):
             needs_accounting.append(request.key[1])
     accounting = {}
     accounting_at = None
@@ -271,31 +279,50 @@ class ProcessingCoordinator:
         return []
 
     def _missing_observation(self, key, benchmark, job, result, now, clock):
-        """Evaluate a fallback result against a newer successful queue snapshot."""
+        """Evaluate fallback observations against a newer valid queue snapshot."""
         controller = result.controller
-        if controller is None:  # Request was an identity lookup for a live job.
+
+        if controller is None:
+            # Request was an identity lookup for a live job.
             self.accounting_seen.pop(key, None)
             return None
+
+        history = self._history(result)
+        observation = None
+
         if controller.status is LookupStatus.FOUND:
-            self.accounting_seen.pop(key, None)
+
             observation = _controller_observation(benchmark, job,
                                                   controller.data, now,
-                                                  self._history(result))
-            self._retry(key, clock, failed=observation is None)
-            return observation
-        if controller.status is not LookupStatus.NOT_FOUND:
+                                                  history)
+            # Preserve normal controller processing. Only a sufficiently old
+            # PREEMPTED observation requires additional terminal confirmation.
+            if (observation is None
+                    or not _preempted_ready(controller.data, now)):
+                self.accounting_seen.pop(key, None)
+                self._retry(key, clock, failed=observation is None)
+                return observation
+        elif controller.status is not LookupStatus.NOT_FOUND:
+            # Unavailable or invalid controller responses are not proof
+            # that the job has disappeared.
             self.accounting_seen.pop(key, None)
             self._retry(key, clock)
             return None
-        history = self._history(result)
         candidate = latest_accounting_record(history)
-        identity = resolve_identity(benchmark, job, candidate,
-                                    history) if candidate else None
+        identity = (resolve_identity(benchmark, job, candidate, history)
+                    if candidate else None)
         if identity is None or not _terminal_ready(
                 candidate, now, allow_preempted=True):
             self.accounting_seen.pop(key, None)
             self._retry(key, clock)
-            return None
+            return observation
+        # A retained PREEMPTED controller record may only be finalized
+        # when accounting confirms the same execution attempt and state.
+        if observation is not None and (not _preempted_ready(candidate, now)
+                                        or identity != observation.identity):
+            self.accounting_seen.pop(key, None)
+            self._retry(key, clock)
+            return observation
         fingerprint = _fingerprint(candidate, identity)
         if self.accounting_seen.get(key) == fingerprint:
             self.accounting_seen.pop(key, None)
@@ -308,7 +335,7 @@ class ProcessingCoordinator:
             key[1])
         self.accounting_seen[key] = fingerprint
         self._retry(key, clock, failed=False)
-        return None
+        return observation
 
     def cycle(self):
         candidates = _load_candidates()
