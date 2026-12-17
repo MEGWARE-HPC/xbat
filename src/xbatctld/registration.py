@@ -335,6 +335,15 @@ class ProcessingCoordinator:
             key[1])
         self.accounting_seen[key] = fingerprint
         self._retry(key, clock, failed=False)
+        # Rechecking an already finalized PREEMPTED attempt must not
+        # invalidate its persisted terminal state or restart closing verification.
+        previous = job.get("jobInfo") or {}
+        previous_identity = resolve_identity(benchmark, job, previous)
+        if (observation is not None and job.get("processingFinalized") is True
+                and previous_identity is not None
+                and _fingerprint(previous, previous_identity) == fingerprint):
+            return None
+
         return observation
 
     def cycle(self):
