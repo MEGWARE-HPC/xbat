@@ -94,6 +94,7 @@
             v-model:input-folder-name="inputFolderName"
             v-model:input-rename="inputRename"
             v-model:share-project-ids="shareProjectIds"
+            :share-projects-mixed="shareProjectsMixed"
             v-model:move-dest-id="moveDestId"
             v-model:export-scope="exportScope"
             v-model:export-owner="exportOwner"
@@ -165,7 +166,6 @@ const {
     hasSelect,
     mixedSelect,
     configById,
-    ownSelectConfigIds,
     cfgFolderIds,
     cfgFolderIdSet,
     moveInvalid,
@@ -178,6 +178,7 @@ const {
     canMove,
     canDelete,
     canCreate,
+    canCreateInCurrentFolder,
     isPrivileged,
     backupScopeItems,
     conflictStrategyItems,
@@ -226,6 +227,7 @@ const {
     inputFolderName,
     inputRename,
     shareProjectIds,
+    shareProjectsMixed,
     moveDestId,
     moveFolderTree,
     moveFolderPath,

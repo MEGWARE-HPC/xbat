@@ -57,6 +57,18 @@
                     item-value="_id"
                     label="Share with Project(s)"
                 />
+                <v-alert
+                    v-if="props.shareProjectsMixed"
+                    type="warning"
+                    variant="tonal"
+                    density="compact"
+                    class="mt-3"
+                >
+                    The selected configurations have different sharing settings.
+                    Applying will replace the sharing settings for all selected
+                    configurations. Leave all projects unselected to remove
+                    sharing.
+                </v-alert>
                 <div class="text-medium-emphasis text-caption mt-2">
                     <template v-if="props.isPrivileged">
                         Managers and admins can update sharing for
@@ -507,6 +519,7 @@ const props = defineProps({
     inputFolderName: { type: String, default: "" },
     inputRename: { type: String, default: "" },
     shareProjectIds: { type: Array, default: () => [] },
+    shareProjectsMixed: { type: Boolean, default: false },
 
     moveDestId: { type: String, default: "" },
     moveFolderTree: { type: Array, default: () => [] },
