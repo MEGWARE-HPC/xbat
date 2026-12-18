@@ -32,6 +32,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved CSV/JSON export filenames to follow the existing graph export naming convention (#270)
 - improved benchmark and job refresh management and optimized job resource caching
 - improved xbatd log rotation and retention with timestamped and numbered log files and retention across daemon restarts (#275)
+- improved configuration selection in benchmark submission by prioritizing personal configurations and sorting both personal and shared configurations alphabetically
 
 ### Fixed
 
