@@ -11,6 +11,39 @@ COLLECTION_NAME = "configurations"
 CONFIGURATION_FOLDERS_COLLECTION = "configuration_folders"
 
 
+def can_edit_shared_configuration(user, configuration):
+    """
+    Project members can edit the contents of configurations
+    shared with one of their projects.
+
+    They cannot change ownership, folder location or sharing scope.
+    Managers and admins are handled separately by
+    can_modify_owned_doc().
+    """
+
+    if user is None or user.get("user_type") != "user":
+        return False
+
+    config_data = configuration.get("configuration") or {}
+
+    shared_project_ids = {
+        str(project_id)
+        for project_id in config_data.get("sharedProjects") or []
+        if project_id is not None
+    }
+
+    if not shared_project_ids:
+        return False
+
+    user_project_ids = {
+        str(project["_id"])
+        for project in get_user_projects(user)
+        if project.get("_id") is not None
+    }
+
+    return not shared_project_ids.isdisjoint(user_project_ids)
+
+
 def get_owned_configs(owners=None):
     query = {}
     if owners is not None:

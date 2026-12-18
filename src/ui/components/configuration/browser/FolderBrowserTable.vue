@@ -106,15 +106,25 @@
             <v-list-item-title>
                 <div class="fb-row" :style="rowGridStyle">
                     <div class="fb-col fb-col--check">
-                        <v-checkbox-btn
-                            :model-value="isSelected(folderToken(child.id))"
-                            density="compact"
-                            class="fb-check fb-check--row"
-                            @click.stop
-                            @update:modelValue="
+                        <div
+                            class="fb-check-hitbox"
+                            @click.stop="
                                 $emit('toggle-select', folderToken(child.id))
                             "
-                        />
+                        >
+                            <v-checkbox-btn
+                                :model-value="isSelected(folderToken(child.id))"
+                                density="compact"
+                                class="fb-check fb-check--row"
+                                @click.stop
+                                @update:modelValue="
+                                    $emit(
+                                        'toggle-select',
+                                        folderToken(child.id)
+                                    )
+                                "
+                            />
+                        </div>
                     </div>
 
                     <div class="fb-col fb-col--name fb-name">
@@ -151,15 +161,22 @@
             <v-list-item-title>
                 <div class="fb-row" :style="rowGridStyle">
                     <div class="fb-col fb-col--check">
-                        <v-checkbox-btn
-                            :model-value="isSelected(configToken(c.id))"
-                            density="compact"
-                            class="fb-check fb-check--row"
-                            @click.stop
-                            @update:modelValue="
+                        <div
+                            class="fb-check-hitbox"
+                            @click.stop="
                                 $emit('toggle-select', configToken(c.id))
                             "
-                        />
+                        >
+                            <v-checkbox-btn
+                                :model-value="isSelected(configToken(c.id))"
+                                density="compact"
+                                class="fb-check fb-check--row"
+                                @click.stop
+                                @update:modelValue="
+                                    $emit('toggle-select', configToken(c.id))
+                                "
+                            />
+                        </div>
                     </div>
 
                     <div class="fb-col fb-col--name fb-name">
@@ -260,28 +277,31 @@ const headerCheck = computed({
 
 .fb-row {
     display: grid;
-    grid-template-columns: var(--fb-cols, 32px 1fr 160px 160px);
+    grid-template-columns: var(--fb-cols, 44px 1fr 160px 160px 160px);
     align-items: center;
     gap: 10px;
     width: 100%;
 }
 
-.fb-row--head {
-    padding: 8px 12px;
-    font-size: 0.78rem;
-    font-weight: 600;
-    opacity: 0.8;
-    border-bottom: 1px solid rgba(var(--v-theme-font-base), 0.08);
-}
-
-.fb-col {
-    min-width: 0;
-}
-
 .fb-col--check {
+    width: 44px;
+    min-height: 44px;
     display: flex;
     align-items: center;
     justify-content: center;
+}
+
+.fb-check-hitbox {
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.fb-check-hitbox--head {
+    cursor: default;
 }
 
 .fb-check {

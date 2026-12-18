@@ -11,12 +11,41 @@ from backend.restapi.utils.configurations import (
     check_config_folder,
     unique_config_name,
     get_user_configurations,
+    can_edit_shared_configuration,
 )
 
 db = MongoDB()
 
 COLLECTION_NAME = "configurations"
 CONFIGURATION_FOLDERS_COLLECTION = "configuration_folders"
+
+
+def _normalize_id(value):
+    if isinstance(value, dict):
+        value = value.get("_id")
+
+    if value is None or value == "":
+        return None
+
+    return str(value)
+
+
+def _normalize_id_set(values):
+    if values is None:
+        return set()
+
+    if not isinstance(values, list):
+        raise httpErrors.BadRequest("Invalid sharedProjects")
+
+    result = set()
+
+    for value in values:
+        normalized = _normalize_id(value)
+
+        if normalized is not None:
+            result.add(normalized)
+
+    return result
 
 
 def get_all():
@@ -87,41 +116,93 @@ def post():
 
 def put(_id):
     """
-    Update configuration by replacing entire document - request must contain entire configuration.
-    
-    :param _id: database id
-    :return: updated configuration
+    Update configuration by replacing the entire document.
+
+    Permissions:
+    - Owner: full modification rights.
+    - Project members: may modify configuration contents only.
+    - Manager/Admin: may manage configurations owned by others,
+      while preserving the original owner.
     """
+
     user = get_user_from_token()
+
     if user is None:
         raise httpErrors.Unauthorized()
 
     config = request.json
 
-    if not config:
+    if not isinstance(config, dict) or not config:
         raise httpErrors.BadRequest("No configuration provided")
 
     cid = ensure_objectId(_id)
+
     if not cid:
         raise httpErrors.BadRequest("Invalid configuration id")
 
     existing = db.getOne(COLLECTION_NAME, {"_id": cid})
+
     if existing is None:
         raise httpErrors.NotFound()
 
     existing_owner = (existing.get("misc") or {}).get("owner")
+    existing_configuration = existing.get("configuration") or {}
 
-    if not can_modify_owned_doc(user, existing_owner):
-        raise httpErrors.Forbidden()
+    submitted_configuration = config.get("configuration")
 
-    config["misc"] = config.get("misc") or {}
-    config["misc"]["owner"] = existing_owner
-    config["misc"]["created"] = (existing.get("misc") or {}).get("created")
+    if not isinstance(submitted_configuration, dict):
+        raise httpErrors.BadRequest("Invalid configuration")
+
+    # Owner and privileged users may fully manage the configuration.
+    can_manage = can_modify_owned_doc(user, existing_owner)
+
+    if not can_manage:
+
+        # Regular users may edit configurations shared with
+        # projects they belong to.
+        if not can_edit_shared_configuration(user, existing):
+            raise httpErrors.Forbidden()
+
+        # Project members cannot change the folder location.
+        if "folderId" in submitted_configuration:
+            submitted_folder = _normalize_id(
+                submitted_configuration.get("folderId"))
+
+            existing_folder = _normalize_id(
+                existing_configuration.get("folderId"))
+
+            if submitted_folder != existing_folder:
+                raise httpErrors.Forbidden()
+
+        # Project members cannot change the sharing scope.
+        if "sharedProjects" in submitted_configuration:
+            submitted_projects = _normalize_id_set(
+                submitted_configuration.get("sharedProjects"))
+
+            existing_projects = _normalize_id_set(
+                existing_configuration.get("sharedProjects"))
+
+            if submitted_projects != existing_projects:
+                raise httpErrors.Forbidden()
+
+        # Preserve protected fields even if omitted by the client.
+        submitted_configuration["folderId"] = (
+            existing_configuration.get("folderId"))
+
+        submitted_configuration["sharedProjects"] = (
+            existing_configuration.get("sharedProjects") or [])
+
+    config["configuration"] = submitted_configuration
+
+    # Always preserve original ownership and creation metadata.
+    config["misc"] = dict(existing.get("misc") or {})
     config["misc"]["edited"] = get_current_datetime()
 
     config = transform_objectId(config, "configuration")
 
+    # The configuration must remain inside its owner's folder tree.
     folder_id = check_config_folder(config, existing_owner)
+
     name = check_config_name(config)
 
     unique_config_name(folder_id, name, exclude_id=cid)
@@ -134,7 +215,6 @@ def put(_id):
     if not result.acknowledged:
         raise httpErrors.InternalServerError("Update of configuration failed")
 
-    # return replaced document for consistent API similar to patch
     return sanitize_mongo(db.getOne(COLLECTION_NAME, {"_id": cid})), 200
 
 

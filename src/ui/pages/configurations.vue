@@ -26,6 +26,8 @@
                         v-if="state.currentEdit"
                         ref="editorRef"
                         :form="form"
+                        :can-edit="canEditCurrent"
+                        :can-manage="canManageCurrent"
                         :validity="validity"
                         :current-edit="state.currentEdit"
                         :current-edit-not-yet-saved="currentEditNotYetSaved"
@@ -187,6 +189,7 @@
                         color="primary-light"
                         text
                         :disabled="
+                            !canEditCurrent ||
                             Object.values(validity)
                                 .map((x) => !!x)
                                 .includes(false)
@@ -203,8 +206,12 @@
 
 <script setup>
 import { ref, computed, watch, reactive, nextTick } from "vue";
-import { deepClone } from "~/utils/misc";
 import { v4 as uuidv4 } from "uuid";
+import {
+    canEditConfiguration,
+    canManageConfiguration
+} from "~/utils/configurationPermissions";
+import { deepClone } from "~/utils/misc";
 
 import ConfigurationSidebar from "~/components/configuration/ConfigurationSidebar.vue";
 import ConfigurationEditor from "~/components/configuration/ConfigurationEditor.vue";
@@ -330,6 +337,42 @@ const currentEditNotYetSaved = computed(() =>
     (state.currentEdit || "").includes("-")
 );
 
+const currentConfiguration = computed(() =>
+    state.currentEdit
+        ? configurationCache.value[state.currentEdit] || null
+        : null
+);
+
+const permissionContext = computed(() => ({
+    userName: $authStore.user?.user_name || "",
+    userLevel: $authStore.userLevel,
+    UserLevelEnum: $authStore.UserLevelEnum,
+    userProjects: $authStore.user?.projects || []
+}));
+
+const canManageCurrent = computed(() => {
+    if (!state.currentEdit) return false;
+
+    // Newly created configurations belong to the current user.
+    if (currentEditNotYetSaved.value) return true;
+
+    return canManageConfiguration(
+        currentConfiguration.value,
+        permissionContext.value
+    );
+});
+
+const canEditCurrent = computed(() => {
+    if (!state.currentEdit) return false;
+
+    if (currentEditNotYetSaved.value) return true;
+
+    return canEditConfiguration(
+        currentConfiguration.value,
+        permissionContext.value
+    );
+});
+
 watch(
     () => state.selectedEdit,
     (v) => {
@@ -419,35 +462,38 @@ const getNextCopyConfig = (baseName, folderId) => {
 };
 
 const addConfig = ({ presetId = "", folderId = "" } = {}) => {
-    // generate random uuid as a temporary _id -> will be replaced after insertion to database
     const _id = uuidv4();
 
-    const newConfig = deepClone(
-        presetId
-            ? configurationCache.value[presetId].configuration
-            : defaultForm
-    );
+    const sourceDoc = presetId ? configurationCache.value[presetId] : null;
 
-    // TODO add "(copy)" n times when creating n copies
-    const targetFolderId =
-        folderId ||
-        newConfig.folderId ||
-        (myHomeNode.value?.id ? String(myHomeNode.value.id) : "");
+    if (presetId && !sourceDoc?.configuration) {
+        $snackbar.show("Configuration not found");
+        return;
+    }
 
-    const nextName =
-        presetId && presetId in configurationCache.value
-            ? getNextCopyConfig(
-                  configurationCache.value[presetId].configuration
-                      .configurationName,
-                  targetFolderId
-              )
-            : getNextNewConfig(targetFolderId);
+    const newConfig = deepClone(sourceDoc?.configuration || defaultForm);
+
+    // Explicit destination takes precedence.
+    // Otherwise, every new configuration or duplicate is created
+    // inside the current user's Home folder.
+    const targetFolderId = String(folderId || myHomeNode.value?.id || "");
+
+    const nextName = sourceDoc
+        ? getNextCopyConfig(
+              sourceDoc.configuration.configurationName,
+              targetFolderId
+          )
+        : getNextNewConfig(targetFolderId);
 
     configurationCache.value[_id] = {
         configuration: {
             ...newConfig,
             folderId: targetFolderId,
-            configurationName: nextName
+            configurationName: nextName,
+
+            // Duplicates are private by default.
+            // Sharing must be explicitly configured afterwards.
+            sharedProjects: []
         }
     };
 
@@ -474,6 +520,11 @@ const resetForm = () => {
 };
 
 const save = async () => {
+    if (!canEditCurrent.value) {
+        $snackbar.show("You do not have permission to edit this configuration");
+        return;
+    }
+
     if (!validity.settings || !validity.jobscript) return;
 
     if ($store.demo) {
@@ -602,6 +653,16 @@ const executeAction = async (action, target) => {
     }
 
     if (action == "delete") {
+        const targetDoc = configurationCache.value[target];
+
+        if (!canManageConfiguration(targetDoc, permissionContext.value)) {
+            $snackbar.show(
+                "You do not have permission to delete this configuration"
+            );
+
+            state.showActionDialog = false;
+            return;
+        }
         delete configurationCache.value[state.currentEdit];
         if (!currentEditNotYetSaved.value) {
             await $api.configurations.delete(target);

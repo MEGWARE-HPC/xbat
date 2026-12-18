@@ -81,6 +81,7 @@
             </div>
         </div>
         <FolderBrowserDialogs
+            :is-privileged="isPrivileged"
             v-model:create-folder="CreateFolderDlg"
             v-model:rename="RenameDlg"
             v-model:share="ShareDlg"
