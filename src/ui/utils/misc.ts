@@ -284,34 +284,89 @@ export const operators = {
  * @returns An object containing the state value and its corresponding color.
  */
 export const getJobState = (
-    states: string[]
+    states: string[] | string | null | undefined,
+    finalized?: boolean
 ): { value: string; color: string } => {
-    let state: string;
+    const input = typeof states === "string" ? [states] : states || [];
+    if (
+        !Array.isArray(input) ||
+        input.some((state) => typeof state !== "string" || !state.trim())
+    ) {
+        return { value: "unknown", color: stateColors.unknown };
+    }
+    const normalizedStates = [
+        ...new Set(
+            input
+                .map((state) => state.trim().toUpperCase())
+                .map((state) =>
+                    state.startsWith("CANCELLED BY ") ? "CANCELLED" : state
+                )
+                .filter(Boolean)
+        )
+    ];
 
-    switch (true) {
-        case states.includes("COMPLETED"):
-            state = "done";
-            break;
-        case states.includes("RUNNING"):
-            state = "running";
-            break;
-        case states.includes("PENDING"):
-            state = "pending";
-            break;
-        case states.includes("FAILED"):
-            state = "failed";
-            break;
-        case states.includes("TIMEOUT"):
-            state = "timeout";
-            break;
-        case states.includes("DEADLINE"):
-            state = "deadline";
-            break;
-        case states.includes("CANCELLED"):
-            state = "cancelled";
-            break;
-        default:
-            state = "unknown";
+    const runningStates = [
+        "RUNNING",
+        "COMPLETING",
+        "SUSPENDED",
+        "STOPPED",
+        "SIGNALING",
+        "STAGE_OUT",
+        "RESIZING",
+        "UPDATE_DB"
+    ];
+    const pendingStates = [
+        "PENDING",
+        "CONFIGURING",
+        "REQUEUED",
+        "REQUEUE_FED",
+        "REQUEUE_HOLD",
+        "SPECIAL_EXIT",
+        "RESV_DEL_HOLD",
+        "POWER_UP_NODE",
+        "EXPEDITING"
+    ];
+
+    let state = "unknown";
+    if (normalizedStates.some((value) => runningStates.includes(value))) {
+        state = "running";
+    } else if (
+        normalizedStates.some((value) => pendingStates.includes(value))
+    ) {
+        state = "pending";
+    } else if (normalizedStates.length === 1) {
+        switch (normalizedStates[0]) {
+            case "COMPLETED":
+            case "DONE":
+                state = "done";
+                break;
+            case "FAILED":
+            case "BOOT_FAIL":
+            case "NODE_FAIL":
+            case "OUT_OF_MEMORY":
+                state = "failed";
+                break;
+            case "PREEMPTED":
+                state = finalized === true ? "failed" : "unknown";
+                break;
+            case "TIMEOUT":
+                state = "timeout";
+                break;
+            case "DEADLINE":
+                state = "deadline";
+                break;
+            case "CANCELLED":
+            case "CANCELED":
+                state = "cancelled";
+                break;
+        }
+    }
+
+    if (
+        finalized === false &&
+        ["done", "failed", "timeout", "deadline", "cancelled"].includes(state)
+    ) {
+        state = "unknown"; // raw terminal state is not yet a confirmed finish
     }
     return { value: state, color: stateColors[state] };
 };

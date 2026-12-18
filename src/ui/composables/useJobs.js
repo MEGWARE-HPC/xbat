@@ -8,14 +8,22 @@ export const useJobs = ({
 }) => {
     const filteredJobs = computed(() => {
         if (!hideUnfinished || !jobs.value) return jobs.value;
-        return jobs.value.filter(
-            (x) =>
-                !x?.jobInfo?.jobState ||
-                x.jobInfo.jobState?.includes("COMPLETED") ||
-                x.jobInfo.jobState?.includes("COMPLETING") ||
-                x.jobInfo.jobState?.includes("CANCELLED") ||
-                x.jobInfo.jobState?.includes("TIMEOUT")
-        );
+
+        return jobs.value.filter((job) => {
+            // Preserve compatibility with legacy/imported jobs lacking jobInfo.
+            if (!job?.jobInfo?.jobState)
+                return job?.processingFinalized !== false;
+
+            return [
+                "done",
+                "failed",
+                "cancelled",
+                "timeout",
+                "deadline"
+            ].includes(
+                getJobState(job.jobInfo.jobState, job.processingFinalized).value
+            );
+        });
     });
 
     const jobsById = computed(() => {
@@ -38,12 +46,20 @@ export const useJobs = ({
         if (!_benchmarks.length || !filteredJobs.value.length) return [];
 
         let items = [];
+
         _benchmarks.forEach((b) => {
             if (!b.jobIds) return;
 
             b.jobIds.forEach((jobId) => {
+                // The benchmark contains all job IDs, including filtered jobs.
+                if (hideUnfinished && !(jobId in jobsById.value)) return;
+
                 const job = jobsById.value?.[jobId] || {};
-                const jobState = getJobState(job.jobInfo?.jobState || []);
+
+                const jobState = getJobState(
+                    job.jobInfo?.jobState || [],
+                    job.processingFinalized
+                );
 
                 items.push({
                     title: `Job ID ${jobId}`,

@@ -28,9 +28,9 @@ def data_anonymise(collection_db, username):
         'configuration.OUTPUT_DIRECTORY', 'configuration.LOG_DIRECTORY',
         'jobscriptFile', 'jobInfo.command', 'jobInfo.standardError',
         'jobInfo.standardOutput', 'jobInfo.userName',
-        'jobInfo.currentWorkingDirectory', 'standardOutput', 'user_name',
-        'homedirectory', 'misc.owner', 'members', 'user_type', 'uidnumber',
-        'gidnumber', 'last_login'
+        'processingIdentity.userName', 'jobInfo.currentWorkingDirectory',
+        'standardOutput', 'user_name', 'homedirectory', 'misc.owner',
+        'members', 'user_type', 'uidnumber', 'gidnumber', 'last_login'
     ]
 
     collection_db = replace_key_fields(collection_db,
@@ -671,20 +671,29 @@ def process_collection(collection, data, db, update_collections,
         sanitized = []
         for item in items:
             if not isinstance(item, dict) or not isinstance(
-                    item.get("user_name"),
-                    str) or not VALID_USERNAME.match(item["user_name"]):
+                    item.get("user_name"), str) or not VALID_USERNAME.match(
+                        item["user_name"]):
                 logger.warning("Skipping import of invalid user")
                 continue
             user_type = item.get("user_type")
             sanitized.append({
-                "user_name": item["user_name"],
-                "user_type": user_type if user_type in ("guest", "user", "demo") else "user",
-                "password": "",
-                "uidnumber": None,
-                "gidnumber": None,
-                "homedirectory": None,
-                "blocked": bool(item.get("blocked", False)),
-                "last_login": None
+                "user_name":
+                item["user_name"],
+                "user_type":
+                user_type if user_type in ("guest", "user",
+                                           "demo") else "user",
+                "password":
+                "",
+                "uidnumber":
+                None,
+                "gidnumber":
+                None,
+                "homedirectory":
+                None,
+                "blocked":
+                bool(item.get("blocked", False)),
+                "last_login":
+                None
             })
         items = sanitized
 
