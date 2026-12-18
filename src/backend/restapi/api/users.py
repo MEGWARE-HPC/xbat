@@ -24,16 +24,19 @@ def current_user():
     if user is None:
         raise httpErrors.OAuthTokenNotFound()
 
+    project_projection = {"_id": 1, "name": 1}
+
     if has_full_read_access(user):
-        projects = db.getMany("projects", {}, {"_id": 1, "name": 1})
+        projects = db.getMany("projects", {}, project_projection)
     else:
-        projects = get_user_projects(user)
+        projects = get_user_projects(user, projection=project_projection)
 
     user["projects"] = sorted([{
         "name": p["name"],
         "_id": str(p["_id"])
     } for p in projects or []],
                               key=lambda x: x["name"])
+
     return user, 200
 
 

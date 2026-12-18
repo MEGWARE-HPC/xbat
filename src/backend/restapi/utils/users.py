@@ -23,17 +23,20 @@ def get_user_from_token(exclude={}):
     return db.getOne("users", {"_id": token["user_id"]}, exclude)
 
 
-def get_user_projects(user):
+def get_user_projects(user, projection=None):
     """
     Returns all projects where `user` is a member of
-    
+
     :param user: user entry
+    :param projection: optional MongoDB projection
     :return: list of projects
     """
     project_filter = {}
+
     if user["user_type"] != "admin" and user["user_type"] != "demo":
         project_filter = {"members": user["user_name"]}
-    projects = db.getMany("projects", project_filter)
+
+    projects = db.getMany("projects", project_filter, projection or {})
 
     return list(projects)
 
