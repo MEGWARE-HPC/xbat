@@ -24,8 +24,10 @@ def current_user():
     if user is None:
         raise httpErrors.OAuthTokenNotFound()
 
-    projects = (db.getMany("projects")
-                if has_full_read_access(user) else get_user_projects(user))
+    if has_full_read_access(user):
+        projects = db.getMany("projects", {}, {"_id": 1, "name": 1})
+    else:
+        projects = get_user_projects(user)
 
     user["projects"] = sorted([{
         "name": p["name"],
