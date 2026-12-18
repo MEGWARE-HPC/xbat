@@ -174,6 +174,9 @@ def put(_id):
     folder["misc"]["created"] = (existing.get("misc") or {}).get("created")
     folder["misc"]["edited"] = get_current_datetime()
 
+    existing_parent_id = ensure_objectId((existing.get("folder")
+                                          or {}).get("parentFolderId"))
+
     raw_parent_id = folder["folder"].get("parentFolderId")
 
     folder = transform_objectId(folder, "folder")
@@ -186,7 +189,7 @@ def put(_id):
     _validate_parent_folder(
         parent_id,
         existing_owner,
-        current_folder_id=fid,
+        current_folder_id=(fid if parent_id != existing_parent_id else None),
     )
 
     name = check_folder_name(folder)
