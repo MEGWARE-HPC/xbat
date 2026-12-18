@@ -4,7 +4,7 @@ from shared import httpErrors
 from shared.auth import encrypt_pw
 from shared.mongodb import MongoDB
 from backend.restapi.user_helper import get_user_from_token, get_user_projects
-from backend.restapi.utils.users import require_privileged_user
+from backend.restapi.utils.users import has_full_read_access, require_privileged_user
 
 db = MongoDB()
 
@@ -15,7 +15,7 @@ USER_EXCLUDE = {"password": False, "_id": False}
 
 def current_user():
     """
-    Returns the current user's information including project membership
+    Returns the current user's information including accessible projects
     :return: user
     """
 
@@ -24,7 +24,8 @@ def current_user():
     if user is None:
         raise httpErrors.OAuthTokenNotFound()
 
-    projects = get_user_projects(user)
+    projects = (db.getMany("projects")
+                if has_full_read_access(user) else get_user_projects(user))
 
     user["projects"] = sorted([{
         "name": p["name"],
