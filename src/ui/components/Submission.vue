@@ -226,7 +226,7 @@ const folderPathById = computed(() =>
 const configurationItems = computed(() => {
     if (!configurations.value) return [];
 
-    return Object.values(configurations.value).map((x) => {
+    const items = Object.values(configurations.value).map((x) => {
         const owner = x.misc?.owner;
         const isShared = !!owner && owner !== $authStore.user?.user_name;
 
@@ -235,34 +235,49 @@ const configurationItems = computed(() => {
             ? folderPathById.value.get(folderId)
             : undefined;
 
+        // Normalize shared project references.
+        const sharedProjectIds = (x.configuration?.sharedProjects || [])
+            .map((projectRef: unknown) => {
+                if (typeof projectRef === "string") {
+                    return projectRef;
+                }
+
+                if (
+                    projectRef &&
+                    typeof projectRef === "object" &&
+                    "_id" in projectRef
+                ) {
+                    return String(projectRef._id);
+                }
+
+                return "";
+            })
+            .filter((projectId) => projectId.length > 0);
+
+        // Resolve project names.
         const sharedProjectNames = [
             ...new Set(
-                (x.configuration?.sharedProjects || [])
-                    .map((projectRef: unknown) => {
-                        const projectId =
-                            typeof projectRef === "string"
-                                ? projectRef
-                                : projectRef &&
-                                    typeof projectRef === "object" &&
-                                    "_id" in projectRef
-                                  ? String(projectRef._id)
-                                  : "";
-
-                        return projectNamesById.value.get(projectId);
-                    })
+                sharedProjectIds
+                    .map((projectId) => projectNamesById.value.get(projectId))
                     .filter((name): name is string => !!name)
             )
         ];
 
-        const projectLabel = sharedProjectNames.length
-            ? `Project: ${sharedProjectNames.join(", ")}`
-            : "Project unavailable";
+        // Only show a project label if the configuration
+        // actually references shared projects.
+        const projectLabel = sharedProjectIds.length
+            ? sharedProjectNames.length
+                ? `Project: ${sharedProjectNames.join(", ")}`
+                : "Project unavailable"
+            : undefined;
 
         const subtitle = isShared
             ? [
                   folderPath || `Shared by ${owner || "another user"}`,
                   projectLabel
-              ].join(" · ")
+              ]
+                  .filter((part): part is string => !!part)
+                  .join(" · ")
             : folderPath;
 
         return {
@@ -271,6 +286,18 @@ const configurationItems = computed(() => {
             value: x._id,
             isShared
         };
+    });
+
+    // Own configurations first, shared configurations afterwards.
+    // Sort each group alphabetically by configuration name.
+    return items.sort((a, b) => {
+        if (a.isShared !== b.isShared) {
+            return a.isShared ? 1 : -1;
+        }
+
+        return a.title.localeCompare(b.title, undefined, {
+            sensitivity: "base"
+        });
     });
 });
 
