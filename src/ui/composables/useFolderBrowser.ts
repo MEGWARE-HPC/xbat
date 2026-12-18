@@ -1,6 +1,10 @@
 import { computed, ref, watch } from "vue";
 
 import { HOME_FOLDER_LABEL } from "./useConfigurationFolderPaths";
+import {
+    canEditConfiguration,
+    canManageConfiguration
+} from "~/utils/configurationPermissions";
 
 export function useFolderBrowser(props: any, emit: any) {
     const { $api, $snackbar, $store } = useNuxtApp();
@@ -76,9 +80,10 @@ export function useFolderBrowser(props: any, emit: any) {
     const cfgFolderIds = computed(() => {
         const ids = [];
 
-        for (const cid of ownSelectConfigIds.value) {
+        for (const cid of manageableSelectConfigIds.value) {
             const doc = configById.value.get(String(cid));
             const fid = doc?.configuration?.folderId;
+
             if (fid) ids.push(String(fid));
         }
 
@@ -119,21 +124,46 @@ export function useFolderBrowser(props: any, emit: any) {
     );
 
     const canShare = computed(
-        () => !mixedSelect.value && ownSelectConfigIds.value.length > 0
-    );
-
-    const canRename = computed(
         () =>
             !mixedSelect.value &&
-            selectedFolderIds.value.length + selectedConfigIds.value.length ===
-                1
+            selectedFolderIds.value.length === 0 &&
+            selectedConfigIds.value.length > 0 &&
+            manageableSelectConfigIds.value.length ===
+                selectedConfigIds.value.length
     );
+
+    const canRename = computed(() => {
+        const total =
+            selectedFolderIds.value.length + selectedConfigIds.value.length;
+
+        if (total !== 1) return false;
+
+        // Configuration: owner, project member or manager/admin.
+        if (selectedConfigIds.value.length === 1) {
+            return editableSelectConfigIds.value.length === 1;
+        }
+
+        // Folder: owner or manager/admin only.
+        if (selectedFolderIds.value.length === 1) {
+            const node = folderNodeById.value.get(
+                String(selectedFolderIds.value[0])
+            );
+
+            return (
+                !!node &&
+                (node.misc?.owner === props.userName || isPrivileged.value)
+            );
+        }
+
+        return false;
+    });
 
     const canDuplicate = computed(
         () =>
             selectedFolderIds.value.length === 0 &&
             selectedConfigIds.value.length === 1 &&
-            ownSelectConfigIds.value.length === 1
+            props.userLevel >= props.UserLevelEnum.user &&
+            !!configById.value.get(String(selectedConfigIds.value[0]))
     );
 
     const canMove = computed(
@@ -141,10 +171,16 @@ export function useFolderBrowser(props: any, emit: any) {
             !mixedSelect.value &&
             selectedFolderIds.value.length === 0 &&
             selectedConfigIds.value.length > 0 &&
-            ownSelectConfigIds.value.length > 0
+            manageableSelectConfigIds.value.length ===
+                selectedConfigIds.value.length &&
+            selectedConfigOwners.value.length === 1
     );
 
-    const canDelete = computed(() => hasSelect.value);
+    const canDelete = computed(
+        () =>
+            manageableSelectConfigIds.value.length > 0 ||
+            ownSelectFolderIds.value.length > 0
+    );
 
     const canCreate = computed(
         () => props.userLevel > (props.UserLevelEnum?.guest ?? 0)
@@ -152,6 +188,45 @@ export function useFolderBrowser(props: any, emit: any) {
 
     const isPrivileged = computed(
         () => props.userLevel >= props.UserLevelEnum.manager
+    );
+
+    const permissionContext = computed(() => ({
+        userName: props.userName,
+        userLevel: props.userLevel,
+        UserLevelEnum: props.UserLevelEnum,
+        userProjects: props.projects || []
+    }));
+
+    const canManageConfig = (doc: any) =>
+        canManageConfiguration(doc, permissionContext.value);
+
+    const canEditConfig = (doc: any) =>
+        canEditConfiguration(doc, permissionContext.value);
+
+    const manageableSelectConfigIds = computed(() =>
+        selectedConfigIds.value.filter((id) =>
+            canManageConfig(configById.value.get(String(id)))
+        )
+    );
+
+    const editableSelectConfigIds = computed(() =>
+        selectedConfigIds.value.filter((id) =>
+            canEditConfig(configById.value.get(String(id)))
+        )
+    );
+
+    const selectedConfigOwners = computed(() => [
+        ...new Set(
+            manageableSelectConfigIds.value
+                .map((id) => configById.value.get(String(id))?.misc?.owner)
+                .filter(Boolean)
+        )
+    ]);
+
+    const moveOwner = computed(() =>
+        selectedConfigOwners.value.length === 1
+            ? selectedConfigOwners.value[0]
+            : ""
     );
 
     const backupScopeItems = computed(() => {
@@ -343,7 +418,7 @@ export function useFolderBrowser(props: any, emit: any) {
     });
 
     const rowGridStyle = computed(() => ({
-        "--fb-cols": "32px 1fr 160px 160px 160px"
+        "--fb-cols": "44px 1fr 160px 160px 160px"
     }));
 
     const headerIcon = computed(() => {
@@ -455,9 +530,13 @@ export function useFolderBrowser(props: any, emit: any) {
     const duplicateConfig = () => {
         if (!canDuplicate.value) return;
 
-        for (const cid of ownSelectConfigIds.value) {
-            emit("duplicate", { presetId: String(cid) });
-        }
+        const cid = selectedConfigIds.value[0];
+
+        if (!cid) return;
+
+        emit("duplicate", {
+            presetId: String(cid)
+        });
 
         setSelected([]);
     };
@@ -604,23 +683,33 @@ export function useFolderBrowser(props: any, emit: any) {
     };
 
     const openShare = () => {
+        if (!canShare.value) return;
+
         shareProjectIds.value = [];
         ShareDlg.value = true;
     };
 
     const applyShare = async () => {
-        if ($store?.demo) return $snackbar.show($store.demoMessage);
+        if (!canShare.value) return;
 
-        const targetIds = ownSelectConfigIds.value;
+        if ($store?.demo) {
+            return $snackbar.show($store.demoMessage);
+        }
+
+        const targetIds = manageableSelectConfigIds.value;
         const pids = (shareProjectIds.value || []).map(String);
 
         for (const cid of targetIds) {
             const doc = configById.value.get(String(cid));
+
             if (!doc) continue;
 
             const payload = {
                 _id: String(cid),
-                configuration: { ...doc.configuration, sharedProjects: pids },
+                configuration: {
+                    ...doc.configuration,
+                    sharedProjects: pids
+                },
                 misc: doc.misc
             };
 
@@ -634,6 +723,8 @@ export function useFolderBrowser(props: any, emit: any) {
     };
 
     const openRename = async () => {
+        if (!canRename.value) return;
+
         inputRename.value = "";
 
         // folder selected
@@ -655,6 +746,8 @@ export function useFolderBrowser(props: any, emit: any) {
     };
 
     const applyRename = async () => {
+        if (!canRename.value) return;
+
         if ($store?.demo) return $snackbar.show($store.demoMessage);
 
         const name = normalizeName(inputRename.value);
@@ -751,6 +844,10 @@ export function useFolderBrowser(props: any, emit: any) {
     const openMove = async () => {
         if (!canMove.value) return;
 
+        const owner = moveOwner.value;
+
+        if (!owner) return;
+
         moveDestId.value = "";
         moveFolderPath.value = "";
         MoveDlg.value = true;
@@ -758,20 +855,20 @@ export function useFolderBrowser(props: any, emit: any) {
         const treeResp = await $api.configurationFolders.get();
         const fullTree = treeResp?.data || [];
 
-        const myHome = findUserHomeTree(fullTree, props.userName);
+        const ownerHome = findUserHomeTree(fullTree, owner);
 
-        if (!myHome) {
+        if (!ownerHome) {
             moveFolderTree.value = [];
             return;
         }
 
         moveFolderTree.value = [
             {
-                id: String(myHome.id),
+                id: String(ownerHome.id),
                 name: HOME_FOLDER_LABEL,
                 path: HOME_FOLDER_LABEL,
                 children: buildMoveTree(
-                    myHome.children || [],
+                    ownerHome.children || [],
                     HOME_FOLDER_LABEL
                 )
             }
@@ -788,18 +885,27 @@ export function useFolderBrowser(props: any, emit: any) {
         String(moveDestId.value || "") === String(node?.id || "");
 
     const applyMove = async () => {
-        if ($store?.demo) return $snackbar.show($store.demoMessage);
+        if (!canMove.value) return;
+
+        if ($store?.demo) {
+            return $snackbar.show($store.demoMessage);
+        }
 
         const dest = String(moveDestId.value || "");
+
         if (!dest) return;
 
-        for (const cid of ownSelectConfigIds.value) {
+        for (const cid of manageableSelectConfigIds.value) {
             const doc = configById.value.get(String(cid));
+
             if (!doc) continue;
 
             const payload = {
                 _id: String(cid),
-                configuration: { ...doc.configuration, folderId: dest },
+                configuration: {
+                    ...doc.configuration,
+                    folderId: dest
+                },
                 misc: doc.misc
             };
 
@@ -813,17 +919,23 @@ export function useFolderBrowser(props: any, emit: any) {
     };
 
     const openDelete = () => {
+        if (!canDelete.value) return;
+
         DeleteDlg.value = true;
     };
 
     const applyDelete = async () => {
-        if ($store?.demo) return $snackbar.show($store.demoMessage);
+        if (!canDelete.value) return;
+
+        if ($store?.demo) {
+            return $snackbar.show($store.demoMessage);
+        }
 
         for (const fid of ownSelectFolderIds.value) {
             await $api.configurationFolders.delete(String(fid));
         }
 
-        for (const cid of ownSelectConfigIds.value) {
+        for (const cid of manageableSelectConfigIds.value) {
             await $api.configurations.delete(String(cid));
         }
 
