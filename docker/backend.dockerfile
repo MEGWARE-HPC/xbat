@@ -4,6 +4,7 @@ FROM almalinux:9.8-minimal
 ENV NODE_OPTIONS=--openssl-legacy-provider \
     UV_NO_CACHE=1 \
     UV_COMPILE_BYTECODE=1 \
+    UV_CONCURRENT_INSTALLS=4 \
     UV_PYTHON_DOWNLOADS=0 \
     PATH="/home/.venv/bin:$PATH"
 
