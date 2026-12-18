@@ -110,6 +110,7 @@
             :conflict-strategy-items="conflictStrategyItems"
             :restore-summary="restoreSummary"
             :restore-mode-label="restoreModeLabel"
+            :is-privileged="isPrivileged"
             @create-folder="createFolder"
             @rename="applyRename"
             @share="applyShare"
