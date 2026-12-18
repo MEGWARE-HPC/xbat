@@ -7,6 +7,7 @@ import asyncio
 import numpy as np
 from io import StringIO
 from datetime import datetime
+from decimal import Decimal
 from flask import request, Response, jsonify
 from pathlib import Path
 from shared import httpErrors
@@ -237,9 +238,10 @@ def _transform_query_result(result, level):
         key = entry[level] if level != "job" else "job"
         if not key in values:
             values[key] = []
-        # Convert val to float if it's a string (from ClickHouse)
+        # Normalize to float: ClickHouse may return strings, and UInt64 columns
+        # arrive as NUMERIC over the Postgres protocol, i.e. as Decimal
         val = entry["val"]
-        if isinstance(val, str):
+        if isinstance(val, (str, Decimal)):
             val = float(val)
         values[key].append(val)
     return values
@@ -834,7 +836,8 @@ async def calculate_energy(jobId):
             if "traces" in power_json and len(power_json["traces"]) > 0:
                 interval = power_json["traces"][0]["interval"] / 3600 / 1000
                 values = power_json["traces"][0]["values"]
-                energy_usage = round(sum(values) * interval, 3)
+                # float(): cached responses may still hold Decimal values
+                energy_usage = round(float(sum(values)) * interval, 3)
             else:
                 energy_usage = None
 

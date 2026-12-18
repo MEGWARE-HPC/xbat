@@ -8,7 +8,8 @@ from shared.mongodb import MongoDB
 db = MongoDB()
 
 VALID_HASH = re.compile(r"^[A-Za-z0-9]{1,128}$")
-NODE_FIELDS = ("benchmarks", "bios", "cpu", "gpu", "memory", "os", "system")
+NODE_FIELDS = ("benchmarkVersion", "benchmarks", "bios", "cpu", "gpu", "memory",
+               "os", "system")
 
 
 def get_all(node_hashes=[]):
