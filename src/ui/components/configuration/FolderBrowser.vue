@@ -30,6 +30,7 @@
                     @create-folder="openCreateFolder"
                     @export-backup="openExportBackup"
                     @restore-backup="openRestoreBackup"
+                    :can-create-in-current-folder="canCreateInCurrentFolder"
                 />
 
                 <div v-if="hasSelect" class="fb-selection-info">

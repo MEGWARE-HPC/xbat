@@ -3,7 +3,8 @@ import { computed, ref, watch } from "vue";
 import { HOME_FOLDER_LABEL } from "./useConfigurationFolderPaths";
 import {
     canEditConfiguration,
-    canManageConfiguration
+    canManageConfiguration,
+    normalizeProjectId
 } from "~/utils/configurationPermissions";
 
 export function useFolderBrowser(props: any, emit: any) {
@@ -70,13 +71,6 @@ export function useFolderBrowser(props: any, emit: any) {
         return m;
     });
 
-    const ownSelectConfigIds = computed(() =>
-        selectedConfigIds.value.filter((id) => {
-            const doc = configById.value.get(String(id));
-            return doc?.misc?.owner === props.userName;
-        })
-    );
-
     const cfgFolderIds = computed(() => {
         const ids = [];
 
@@ -118,6 +112,21 @@ export function useFolderBrowser(props: any, emit: any) {
             );
         })
     );
+
+    const shareProjectsMixed = ref(false);
+
+    const getSharedProjectIds = (doc: any): string[] => {
+        return [
+            ...new Set(
+                (doc?.configuration?.sharedProjects || [])
+                    .map(normalizeProjectId)
+                    .filter(Boolean)
+            )
+        ].sort();
+    };
+
+    const sameProjectIds = (a: string[], b: string[]): boolean =>
+        a.length === b.length && a.every((id, index) => id === b[index]);
 
     const canDownload = computed(
         () => !mixedSelect.value && selectedConfigIds.value.length > 0
@@ -521,9 +530,25 @@ export function useFolderBrowser(props: any, emit: any) {
         RestoreResultDlg.value = false;
     };
 
+    const canCreateInCurrentFolder = computed(() => {
+        if (folderId.value === "__all__") {
+            return isPrivileged.value;
+        }
+
+        if (folderId.value.startsWith("__")) {
+            return false;
+        }
+
+        return props.folder?.misc?.owner === props.userName;
+    });
+
     const createCfgFolderId = computed(() => {
+        if (!canCreateInCurrentFolder.value) return "";
+
         const fid = String(props.folder?.id || "");
+
         if (!fid || fid.startsWith("__")) return "";
+
         return fid;
     });
 
@@ -571,6 +596,13 @@ export function useFolderBrowser(props: any, emit: any) {
     };
 
     const createFolder = async () => {
+        if (!canCreateInCurrentFolder.value) {
+            $snackbar.show(
+                "Folders can only be created within your own folder structure"
+            );
+            return;
+        }
+
         if ($store?.demo) return $snackbar.show($store.demoMessage);
 
         const name = normalizeName(inputFolderName.value);
@@ -583,9 +615,10 @@ export function useFolderBrowser(props: any, emit: any) {
             return;
         }
 
-        const parent = folderId.value.startsWith("__")
-            ? null
-            : String(props.folder?.id || null);
+        const parent =
+            folderId.value === "__all__"
+                ? null
+                : String(props.folder?.id || null);
 
         await $api.configurationFolders.post({
             folder: {
@@ -685,7 +718,24 @@ export function useFolderBrowser(props: any, emit: any) {
     const openShare = () => {
         if (!canShare.value) return;
 
-        shareProjectIds.value = [];
+        const docs = selectedConfigIds.value
+            .map((id) => configById.value.get(String(id)))
+            .filter(Boolean);
+
+        if (!docs.length) return;
+
+        const existingProjects = getSharedProjectIds(docs[0]);
+
+        shareProjectsMixed.value = docs.some(
+            (doc) => !sameProjectIds(existingProjects, getSharedProjectIds(doc))
+        );
+
+        // Preserve existing sharing when all selected
+        // configurations have identical sharing settings.
+        shareProjectIds.value = shareProjectsMixed.value
+            ? []
+            : existingProjects;
+
         ShareDlg.value = true;
     };
 
@@ -960,7 +1010,6 @@ export function useFolderBrowser(props: any, emit: any) {
         hasSelect,
         mixedSelect,
         configById,
-        ownSelectConfigIds,
         cfgFolderIds,
         cfgFolderIdSet,
         moveInvalid,
@@ -973,6 +1022,7 @@ export function useFolderBrowser(props: any, emit: any) {
         canMove,
         canDelete,
         canCreate,
+        canCreateInCurrentFolder,
         isPrivileged,
         backupScopeItems,
         conflictStrategyItems,

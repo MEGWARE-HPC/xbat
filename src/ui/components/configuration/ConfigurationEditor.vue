@@ -461,6 +461,7 @@
                                         v-model="form.jobscript[i]"
                                         auto-resize
                                         constrained-jobscript
+                                        :readonly="!canEdit"
                                         @update:validity="
                                             validity.jobscript = $event
                                         "
@@ -523,8 +524,6 @@ const props = defineProps({
     variableCount: { type: Number, default: 0 },
 
     variantTab: { type: Number, required: true },
-    userLevel: { type: Number, required: true },
-    UserLevelEnum: { type: Object, required: true },
 
     canEdit: { type: Boolean, default: false },
     canManage: { type: Boolean, default: false }

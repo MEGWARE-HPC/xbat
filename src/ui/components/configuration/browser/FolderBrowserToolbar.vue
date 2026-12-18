@@ -114,6 +114,7 @@
                                 <v-btn
                                     icon="$newFile"
                                     color="primary-light"
+                                    :disabled="!canCreateInCurrentFolder"
                                     @click="
                                         $emit('create-config', {
                                             folderId: createCfgFolderId
@@ -131,10 +132,7 @@
                                 <v-btn
                                     icon="$newFolder"
                                     color="primary-light"
-                                    :disabled="
-                                        isSharedView ||
-                                        folderId.startsWith('__')
-                                    "
+                                    :disabled="!canCreateInCurrentFolder"
                                     @click="$emit('create-folder')"
                                 />
                             </span>
@@ -188,6 +186,7 @@ defineProps({
     canShare: { type: Boolean, default: false },
     canMove: { type: Boolean, default: false },
     canDelete: { type: Boolean, default: false },
+    canCreateInCurrentFolder: { type: Boolean, default: false },
 
     isSharedView: { type: Boolean, default: false },
     folderId: { type: String, default: "" },
