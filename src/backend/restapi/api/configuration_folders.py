@@ -38,6 +38,13 @@ def _validate_parent_folder(
     if parent_id is None:
         return
 
+    # A direct self-reference can be rejected immediately.
+    # The current folder has already been fetched and authorized
+    # by the caller.
+    if current_folder_id is not None and parent_id == current_folder_id:
+        raise httpErrors.BadRequest(
+            "A folder cannot be moved into itself or one of its descendants")
+
     parent = db.getOne(
         COLLECTION_NAME,
         {"_id": parent_id},
@@ -52,14 +59,8 @@ def _validate_parent_folder(
     if parent_owner != owner:
         raise httpErrors.Forbidden()
 
+    # Only traverse the subtree when a real parent change is requested.
     if current_folder_id is not None:
-
-        # Avoid traversing the entire subtree for a direct self-reference.
-        if parent_id == current_folder_id:
-            raise httpErrors.BadRequest(
-                "A folder cannot be moved into itself or one of its descendants"
-            )
-
         descendants = collect_folder_ids(current_folder_id)
 
         if parent_id in descendants:
