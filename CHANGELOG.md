@@ -32,6 +32,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved CSV/JSON export filenames to follow the existing graph export naming convention (#270)
 - improved benchmark and job refresh management and optimized job resource caching
 - improved xbatd log rotation and retention with timestamped and numbered log files and retention across daemon restarts (#275)
+- upgraded ClickHouse from v25.11 to v26.11
 
 ### Fixed
 
@@ -59,6 +60,8 @@ This release contains many breaking changes and improvements. Please refer to th
 - Ethernet and InfiniBand rates being calculated with the configured instead of the measured time between both counter reads
 - LIKWID bandwidths and data volumes recorded by older xbatd versions being displayed too high after the correction of the unit scaling (#248); they are now corrected when queried
 - improved job processing and Slurm state reconciliation to correctly handle short-lived CLI jobs, requeued jobs, and previously missed job state transitions (#186)
+- xbatd timestamps being stored as year 9999 by ClickHouse v26.8 and later, which hid all measurements of finished jobs
+- xbatd storing floating point measurements with only six significant digits
 
 ### Security
 

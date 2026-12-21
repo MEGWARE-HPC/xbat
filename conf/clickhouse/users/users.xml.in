@@ -1,4 +1,14 @@
 <clickhouse>
+    <profiles>
+        <xbatd>
+            <!-- xbatd releases before the timestamp format change write timestamps as integer milliseconds.
+                 Since ClickHouse 26.8 such a number is read as seconds unless this setting is enabled. -->
+            <input_format_read_datetime_number_as_raw_value>1</input_format_read_datetime_number_as_raw_value>
+            <!-- xbatd sends one insert per table and interval. Async inserts (default since ClickHouse 26.3) make
+                 every one of them wait for a flush, which is too slow for the number of tables. -->
+            <async_insert>0</async_insert>
+        </xbatd>
+    </profiles>
     <users>
         <xbat>
             <profile>default</profile>
@@ -9,19 +19,12 @@
             <access_management>0</access_management>
         </xbat>
         <xbatd>
-            <profile>default</profile>
+            <profile>xbatd</profile>
             <networks>
                 <ip>::/0</ip>
             </networks>
             <password>#DAEMON_PASSWORD#</password>
             <access_management>0</access_management>
-
-            <async_insert>1</async_insert>
-            <wait_for_async_insert>1</wait_for_async_insert>
-            <async_insert_max_data_size>104857600</async_insert_max_data_size>  <!-- 100MB -->
-            <async_insert_busy_timeout_ms>5000</async_insert_busy_timeout_ms>
-            <async_insert_use_adaptive_busy_timeout>0</async_insert_use_adaptive_busy_timeout>
-            <async_insert_deduplicate>1</async_insert_deduplicate>
 
             <default_database>xbat</default_database>
             <!-- the daemon only writes measurements -->
