@@ -348,6 +348,8 @@ const permissionContext = computed(() => ({
     userProjects: $authStore.user?.projects || []
 }));
 
+const isDemoUser = computed(() => $authStore.user?.user_type === "demo");
+
 const canManageCurrent = computed(() => {
     if (!state.currentEdit) return false;
 
@@ -524,23 +526,25 @@ const resetForm = () => {
 };
 
 const save = async () => {
-    if ($store.demo || isDemoUser.value) {
+    if ($store.demo) {
+        $snackbar.show($store.demoMessage);
+        return false;
+    }
+
+    if (isDemoUser.value) {
         $snackbar.show(
             "Demo users have read-only access. Changes will not be saved."
         );
-        return;
+        return false;
     }
 
     if (!canEditCurrent.value) {
         $snackbar.show("You do not have permission to edit this configuration");
-        return;
+        return false;
     }
 
-    if (!validity.settings || !validity.jobscript) return;
-
-    if ($store.demo) {
-        $snackbar.show($store.demoMessage);
-        return;
+    if (!validity.settings || !validity.jobscript) {
+        return false;
     }
 
     const targetFolderId = String(
@@ -553,7 +557,7 @@ const save = async () => {
 
     if (!targetName) {
         $snackbar.show("Configuration name is required");
-        return;
+        return false;
     }
 
     if (
@@ -566,23 +570,23 @@ const save = async () => {
         $snackbar.show(
             "A configuration with the same name already exists in this folder"
         );
-        return;
+        return false;
     }
 
     let response = {};
 
-    // post
+    // Create new configuration
     if (!configurations.value.map((x) => x._id).includes(state.currentEdit)) {
         const payload =
             configurationCache.value[state.currentEdit].configuration;
-        // filter empty variables (only empty key)
+
         payload.variables = normalizeVariables(payload.variables);
         response = await $api.configurations.post({
             configuration: payload
         });
         $snackbar.show("Created Configuration");
     }
-    // put
+    // Update existing configuration
     else {
         const configId = state.currentEdit;
         const payload = configurations.value.find((x) => x._id === configId);
@@ -603,11 +607,14 @@ const save = async () => {
         const saved = configurations.value.find(
             (x) => x._id === state.currentEdit
         );
-        if (saved)
+
+        if (saved) {
             formBeforeEdit.value[state.currentEdit] = deepClone(
                 saved.configuration
             );
+        }
     });
+    return true;
 };
 
 const {

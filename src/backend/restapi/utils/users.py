@@ -86,6 +86,69 @@ def can_create_owned_doc(user):
                                  or is_privileged_user(user))
 
 
+def _normalize_project_id(value):
+    if isinstance(value, dict):
+        value = value.get("_id")
+
+    if value is None or value == "":
+        return None
+
+    return str(value)
+
+
+def normalize_project_id_set(values):
+    if values is None:
+        return set()
+
+    if not isinstance(values, list):
+        raise httpErrors.BadRequest("Invalid sharedProjects")
+
+    result = set()
+
+    for value in values:
+        normalized = _normalize_project_id(value)
+
+        if normalized is not None:
+            result.add(normalized)
+
+    return result
+
+
+def get_shareable_project_ids(user):
+    if is_privileged_user(user):
+        projects = db.getMany(
+            "projects",
+            {},
+            {"_id": 1},
+        )
+    else:
+        projects = get_user_projects(
+            user,
+            projection={"_id": 1},
+        )
+
+    return {
+        str(project["_id"])
+        for project in projects or [] if project.get("_id") is not None
+    }
+
+
+def validate_shared_projects(
+    user,
+    requested_projects,
+    existing_projects=None,
+):
+    requested_ids = normalize_project_id_set(requested_projects)
+    existing_ids = normalize_project_id_set(existing_projects)
+
+    newly_added_ids = requested_ids - existing_ids
+
+    allowed_ids = get_shareable_project_ids(user)
+
+    if not newly_added_ids.issubset(allowed_ids):
+        raise httpErrors.Forbidden()
+
+
 def can_modify_owned_doc(user, owner):
     """
     Regular users can modify their own documents.

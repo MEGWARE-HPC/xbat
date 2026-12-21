@@ -10,6 +10,7 @@ from backend.restapi.utils.users import (
     get_user_from_token,
     can_modify_owned_doc,
     can_create_owned_doc,
+    validate_shared_projects,
 )
 from backend.restapi.utils.folders import (
     check_folder_name,
@@ -117,8 +118,20 @@ def post():
         raise httpErrors.Forbidden()
 
     folder = request.json
-    if folder is None:
+    if not isinstance(folder, dict):
         raise httpErrors.BadRequest("No folder data provided")
+
+    folder_data = folder.get("folder")
+    if not isinstance(folder_data, dict):
+        raise httpErrors.BadRequest("Invalid folder")
+
+    folder["folder"] = folder_data
+    folder["folder"].setdefault("sharedProjects", [])
+
+    validate_shared_projects(
+        user,
+        folder["folder"].get("sharedProjects"),
+    )
 
     folder["folder"] = folder.get("folder") or {}
 
@@ -186,14 +199,30 @@ def put(_id):
     if not can_modify_owned_doc(user, existing_owner):
         raise httpErrors.Forbidden()
 
-    folder["folder"] = folder.get("folder") or {}
+    existing_folder = existing.get("folder") or {}
+    folder_data = folder.get("folder")
+
+    if not isinstance(folder_data, dict):
+        raise httpErrors.BadRequest("Invalid folder")
+
+    folder["folder"] = folder_data
+    folder["folder"].setdefault(
+        "sharedProjects",
+        existing_folder.get("sharedProjects") or [],
+    )
+
+    validate_shared_projects(
+        user,
+        folder["folder"].get("sharedProjects"),
+        existing_folder.get("sharedProjects"),
+    )
+
     folder["misc"] = folder.get("misc") or {}
     folder["misc"]["owner"] = existing_owner
     folder["misc"]["created"] = (existing.get("misc") or {}).get("created")
     folder["misc"]["edited"] = get_current_datetime()
 
-    existing_parent_id = ensure_objectId((existing.get("folder")
-                                          or {}).get("parentFolderId"))
+    existing_parent_id = ensure_objectId(existing_folder.get("parentFolderId"))
 
     raw_parent_id = folder["folder"].get("parentFolderId")
 

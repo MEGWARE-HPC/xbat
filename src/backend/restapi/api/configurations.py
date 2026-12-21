@@ -9,8 +9,8 @@ from backend.restapi.utils.users import (
     get_user_from_token,
     can_modify_owned_doc,
     can_create_owned_doc,
-    get_user_projects,
-    is_privileged_user,
+    normalize_project_id_set,
+    validate_shared_projects,
 )
 from backend.restapi.utils.configurations import (
     check_config_name,
@@ -34,59 +34,6 @@ def _normalize_id(value):
         return None
 
     return str(value)
-
-
-def _normalize_id_set(values):
-    if values is None:
-        return set()
-
-    if not isinstance(values, list):
-        raise httpErrors.BadRequest("Invalid sharedProjects")
-
-    result = set()
-
-    for value in values:
-        normalized = _normalize_id(value)
-
-        if normalized is not None:
-            result.add(normalized)
-
-    return result
-
-
-def _get_shareable_project_ids(user):
-    if is_privileged_user(user):
-        projects = db.getMany(
-            "projects",
-            {},
-            {"_id": 1},
-        )
-    else:
-        projects = get_user_projects(
-            user,
-            projection={"_id": 1},
-        )
-
-    return {
-        str(project["_id"])
-        for project in projects or [] if project.get("_id") is not None
-    }
-
-
-def _validate_shared_projects(
-    user,
-    requested_projects,
-    existing_projects=None,
-):
-    requested_ids = _normalize_id_set(requested_projects)
-    existing_ids = _normalize_id_set(existing_projects)
-
-    newly_added_ids = requested_ids - existing_ids
-
-    allowed_ids = _get_shareable_project_ids(user)
-
-    if not newly_added_ids.issubset(allowed_ids):
-        raise httpErrors.Forbidden()
 
 
 def get_all():
@@ -124,27 +71,30 @@ def post():
     :return: database id of inserted document
     """
     user = get_user_from_token()
+
     if user is None:
         raise httpErrors.Unauthorized()
 
     if not can_create_owned_doc(user):
         raise httpErrors.Forbidden()
 
+    config = request.json
+
+    if not isinstance(config, dict) or not config:
+        raise httpErrors.BadRequest("No configuration provided")
+
     configuration_data = config.get("configuration")
 
     if not isinstance(configuration_data, dict):
         raise httpErrors.BadRequest("Invalid configuration")
 
-    _validate_shared_projects(
+    validate_shared_projects(
         user,
         configuration_data.get("sharedProjects"),
     )
 
-    config = request.json
-    if not config:
-        raise httpErrors.BadRequest("No configuration provided")
-
     timestamp = get_current_datetime()
+
     config["misc"] = {
         "created": timestamp,
         "owner": user["user_name"],
@@ -154,6 +104,7 @@ def post():
     config = transform_objectId(config, "configuration")
 
     owner = user["user_name"]
+
     folder_id = check_config_folder(config, owner)
     name = check_config_name(config)
 
@@ -214,7 +165,7 @@ def put(_id):
     can_manage = can_modify_owned_doc(user, existing_owner)
 
     if can_manage and "sharedProjects" in submitted_configuration:
-        _validate_shared_projects(
+        validate_shared_projects(
             user,
             submitted_configuration.get("sharedProjects"),
             existing_configuration.get("sharedProjects"),
@@ -240,10 +191,10 @@ def put(_id):
 
         # Project members cannot change the sharing scope.
         if "sharedProjects" in submitted_configuration:
-            submitted_projects = _normalize_id_set(
+            submitted_projects = normalize_project_id_set(
                 submitted_configuration.get("sharedProjects"))
 
-            existing_projects = _normalize_id_set(
+            existing_projects = normalize_project_id_set(
                 existing_configuration.get("sharedProjects"))
 
             if submitted_projects != existing_projects:

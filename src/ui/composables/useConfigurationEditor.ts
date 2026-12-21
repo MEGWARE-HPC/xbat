@@ -29,7 +29,7 @@ type UseConfigurationEditorParams = {
     currentEditNotYetSaved: ComputedRef<boolean>;
     folderTree: Ref<TreeNode[] | null | undefined>;
     userName: string;
-    save: () => Promise<void>;
+    save: () => Promise<boolean>;
     resetForm: () => void;
 };
 
@@ -89,7 +89,10 @@ export function useConfigurationEditor({
     };
 
     const saveAndClose = async () => {
-        await save();
+        const saved = await save();
+        if (!saved) {
+            return;
+        }
         state.showCloseDialog = false;
         closeEditor();
     };
