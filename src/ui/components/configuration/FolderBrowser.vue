@@ -178,6 +178,7 @@ const {
     canMove,
     canDelete,
     canCreate,
+    canCreateInCurrentFolder,
     isPrivileged,
     backupScopeItems,
     conflictStrategyItems,

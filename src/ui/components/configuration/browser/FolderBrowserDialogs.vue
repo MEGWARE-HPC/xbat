@@ -57,15 +57,18 @@
                     item-value="_id"
                     label="Share with Project(s)"
                 />
-                <div
+                <v-alert
                     v-if="props.shareProjectsMixed"
-                    class="text-warning text-caption mt-2"
+                    type="warning"
+                    variant="tonal"
+                    density="compact"
+                    class="mt-3"
                 >
                     The selected configurations have different sharing settings.
                     Applying will replace the sharing settings for all selected
                     configurations. Leave all projects unselected to remove
                     sharing.
-                </div>
+                </v-alert>
                 <div class="text-medium-emphasis text-caption mt-2">
                     <template v-if="props.isPrivileged">
                         Managers and admins can update sharing for

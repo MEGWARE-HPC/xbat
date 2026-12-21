@@ -22,6 +22,45 @@ db = MongoDB()
 COLLECTION_NAME = "configuration_folders"
 
 
+def _validate_parent_folder(
+    parent_id,
+    owner,
+    current_folder_id=None,
+):
+    """
+    Validate that the parent folder exists and belongs to the
+    same owner.
+
+    When updating an existing folder, also prevent moving it
+    into itself or one of its descendants.
+    """
+
+    if parent_id is None:
+        return
+
+    if current_folder_id is not None:
+        descendants = collect_folder_ids(current_folder_id)
+
+        if parent_id in descendants:
+            raise httpErrors.BadRequest(
+                "A folder cannot be moved into itself or one of its descendants"
+            )
+
+    parent = db.getOne(
+        COLLECTION_NAME,
+        {"_id": parent_id},
+        {"misc.owner": 1},
+    )
+
+    if parent is None:
+        raise httpErrors.NotFound("Parent folder not found")
+
+    parent_owner = (parent.get("misc") or {}).get("owner")
+
+    if parent_owner != owner:
+        raise httpErrors.Forbidden()
+
+
 def get_all(structure='tree'):
     """
     Return all configuration folders visible to the user.
@@ -78,23 +117,20 @@ def post():
         "edited": timestamp,
     }
 
+    raw_parent_id = folder["folder"].get("parentFolderId")
+
     folder = transform_objectId(folder, "folder")
 
     parent_id = folder["folder"].get("parentFolderId")
-    if parent_id:
-        parent = db.getOne(
-            COLLECTION_NAME,
-            {"_id": parent_id},
-            {"misc.owner": 1},
-        )
 
-        if parent is None:
-            raise httpErrors.NotFound("Parent folder not found")
+    if raw_parent_id not in (None, "") and parent_id is None:
+        raise httpErrors.BadRequest("Invalid parent folder id")
 
-        parent_owner = (parent.get("misc") or {}).get("owner")
+    _validate_parent_folder(
+        parent_id,
+        user["user_name"],
+    )
 
-        if parent_owner != user["user_name"]:
-            raise httpErrors.Forbidden()
     name = check_folder_name(folder)
 
     unique_folder_name(parent_id, name)
@@ -138,9 +174,21 @@ def put(_id):
     folder["misc"]["created"] = (existing.get("misc") or {}).get("created")
     folder["misc"]["edited"] = get_current_datetime()
 
+    raw_parent_id = folder["folder"].get("parentFolderId")
+
     folder = transform_objectId(folder, "folder")
 
     parent_id = folder["folder"].get("parentFolderId")
+
+    if raw_parent_id not in (None, "") and parent_id is None:
+        raise httpErrors.BadRequest("Invalid parent folder id")
+
+    _validate_parent_folder(
+        parent_id,
+        existing_owner,
+        current_folder_id=fid,
+    )
+
     name = check_folder_name(folder)
 
     unique_folder_name(parent_id, name, exclude_id=fid)

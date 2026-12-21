@@ -701,12 +701,12 @@ export function useFolderBrowser(props: any, emit: any) {
     const shareProjectsMixed = ref(false);
 
     const getSharedProjectIds = (doc: any): string[] => {
+        const sharedProjects = Array.isArray(doc?.configuration?.sharedProjects)
+            ? doc.configuration.sharedProjects
+            : [];
+
         return [
-            ...new Set(
-                (doc?.configuration?.sharedProjects || [])
-                    .map(normalizeProjectId)
-                    .filter(Boolean)
-            )
+            ...new Set(sharedProjects.map(normalizeProjectId).filter(Boolean))
         ].sort();
     };
 
@@ -1068,6 +1068,7 @@ export function useFolderBrowser(props: any, emit: any) {
         inputFolderName,
         inputRename,
         shareProjectIds,
+        shareProjectsMixed,
         moveDestId,
         moveFolderTree,
         moveFolderPath,
