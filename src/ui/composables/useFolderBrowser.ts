@@ -128,6 +128,8 @@ export function useFolderBrowser(props: any, emit: any) {
     );
 
     const canRename = computed(() => {
+        if (!canCreate.value) return false;
+
         const total =
             selectedFolderIds.value.length + selectedConfigIds.value.length;
 
@@ -575,10 +577,17 @@ export function useFolderBrowser(props: any, emit: any) {
 
     const sibConfigName = (name: any, excludeId = "") => {
         const target = normalizeName(name);
+        const source = configById.value.get(String(excludeId));
+
+        if (!source) return false;
+
+        const sourceFolderId = String(source.configuration?.folderId || "");
 
         return (props.configs || []).some(
             (item: any) =>
                 String(item?.id || "") !== String(excludeId) &&
+                String(item?.doc?.configuration?.folderId || "") ===
+                    sourceFolderId &&
                 normalizeName(
                     item?.doc?.configuration?.configurationName || item?.id
                 ) === target

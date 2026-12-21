@@ -116,7 +116,9 @@ def post():
         raise httpErrors.InternalServerError(
             "Insertion of configuration failed")
 
-    return {"_id": str(result.inserted_id)}, 201
+    config["_id"] = result.inserted_id
+
+    return sanitize_mongo(config), 201
 
 
 def put(_id):

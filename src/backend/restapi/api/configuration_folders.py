@@ -125,18 +125,13 @@ def post():
     if not isinstance(folder_data, dict):
         raise httpErrors.BadRequest("Invalid folder")
 
-    folder["folder"] = folder_data
-    folder["folder"].setdefault("sharedProjects", [])
+    folder_data.setdefault("sharedProjects", [])
+    folder_data.setdefault("parentFolderId", None)
 
     validate_shared_projects(
         user,
-        folder["folder"].get("sharedProjects"),
+        folder_data.get("sharedProjects"),
     )
-
-    folder["folder"] = folder.get("folder") or {}
-
-    if "parentFolderId" not in folder["folder"]:
-        folder["folder"]["parentFolderId"] = None
 
     timestamp = get_current_datetime()
     folder["misc"] = {
@@ -184,7 +179,7 @@ def put(_id):
 
     folder = request.json
 
-    if folder is None:
+    if not isinstance(folder, dict) or not folder:
         raise httpErrors.BadRequest("No folder data provided")
 
     fid = ensure_objectId(_id)

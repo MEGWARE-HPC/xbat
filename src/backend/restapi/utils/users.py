@@ -143,6 +143,9 @@ def validate_shared_projects(
 
     newly_added_ids = requested_ids - existing_ids
 
+    if not newly_added_ids:
+        return
+
     allowed_ids = get_shareable_project_ids(user)
 
     if not newly_added_ids.issubset(allowed_ids):

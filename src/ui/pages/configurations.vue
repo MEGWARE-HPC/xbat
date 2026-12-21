@@ -264,11 +264,11 @@ const configurationCache = ref({});
 const form = ref(deepClone(defaultForm));
 const editorRef = ref(null);
 const formBeforeEdit = ref({});
+const saving = ref(false);
 
 const state = reactive({
     variantTab: 0,
     currentEdit: "",
-    previousEdit: "",
     selectedEdit: [],
     action: null,
     actionTarget: null,
@@ -300,8 +300,17 @@ const { data: folderTree, refresh: refreshFolders } = await useAsyncData(
 );
 
 const setConfigurationCache = () => {
+    const documents = deepClone(configurations.value || []);
+    for (const doc of documents) {
+        doc.configuration.sharedProjects ??= [];
+    }
+
     configurationCache.value = Object.fromEntries(
-        deepClone(configurations.value).map((x) => [x._id, x])
+        documents.map((doc) => [doc._id, doc])
+    );
+
+    formBeforeEdit.value = Object.fromEntries(
+        documents.map((doc) => [doc._id, deepClone(doc.configuration)])
     );
 };
 
@@ -380,22 +389,23 @@ watch(
             state.currentEdit = null;
             return;
         }
-        // v-list always returns array of selected entries even though only one is selectable at a time
+
         const id = v[0];
+        const configuration = configurationCache.value[id]?.configuration;
+
+        if (!configuration) {
+            state.currentEdit = null;
+            return;
+        }
 
         state.currentEdit = id;
-        if (!id || id == state.previousEdit) return;
+        form.value = configuration;
+        form.value.sharedProjects ??= [];
 
-        const c = configurationCache.value[id]?.configuration;
-
-        if (!c) return;
-
-        form.value = c;
-        if (!form.value.sharedProjects) form.value.sharedProjects = [];
         if (!(id in formBeforeEdit.value)) {
             formBeforeEdit.value[id] = deepClone(form.value);
         }
-        state.previousEdit = id;
+
         nextTick(() => {
             editorRef.value?.validateForms?.();
         });
@@ -526,6 +536,8 @@ const resetForm = () => {
 };
 
 const save = async () => {
+    if (saving.value) return false;
+
     if ($store.demo) {
         $snackbar.show($store.demoMessage);
         return false;
@@ -547,13 +559,14 @@ const save = async () => {
         return false;
     }
 
+    const configId = state.currentEdit;
+    const isNew = currentEditNotYetSaved.value;
+
     const targetFolderId = String(
         form.value.folderId || myHomeNode.value?.id || ""
     );
-    const targetName = normalizeName(form.value.configurationName);
 
-    form.value.folderId = targetFolderId;
-    form.value.configurationName = targetName;
+    const targetName = normalizeName(form.value.configurationName);
 
     if (!targetName) {
         $snackbar.show("Configuration name is required");
@@ -564,7 +577,7 @@ const save = async () => {
         sibConfigName({
             name: targetName,
             folderId: targetFolderId,
-            excludeId: state.currentEdit
+            excludeId: configId
         })
     ) {
         $snackbar.show(
@@ -573,48 +586,72 @@ const save = async () => {
         return false;
     }
 
-    let response = {};
+    const existing = (configurations.value || []).find(
+        (doc) => doc._id === configId
+    );
 
-    // Create new configuration
-    if (!configurations.value.map((x) => x._id).includes(state.currentEdit)) {
-        const payload =
-            configurationCache.value[state.currentEdit].configuration;
-
-        payload.variables = normalizeVariables(payload.variables);
-        response = await $api.configurations.post({
-            configuration: payload
-        });
-        $snackbar.show("Created Configuration");
-    }
-    // Update existing configuration
-    else {
-        const configId = state.currentEdit;
-        const payload = configurations.value.find((x) => x._id === configId);
-        payload.configuration = form.value;
-        payload.configuration.variables = normalizeVariables(
-            payload.configuration.variables
-        );
-        response = await $api.configurations.put(state.currentEdit, payload);
-        $snackbar.show("Configuration Saved");
+    if (!isNew && !existing) {
+        $snackbar.show("Configuration not found");
+        return false;
     }
 
-    await fetchConfigurations();
+    const payload = deepClone(form.value);
 
-    if (currentEditNotYetSaved.value) {
-        state.selectedEdit = [response._id];
-    }
-    nextTick(() => {
-        const saved = configurations.value.find(
-            (x) => x._id === state.currentEdit
-        );
+    payload.folderId = targetFolderId;
+    payload.configurationName = targetName;
+    payload.variables = normalizeVariables(payload.variables);
 
-        if (saved) {
-            formBeforeEdit.value[state.currentEdit] = deepClone(
-                saved.configuration
-            );
+    saving.value = true;
+
+    try {
+        const response = isNew
+            ? await $api.configurations.post({
+                  configuration: payload
+              })
+            : await $api.configurations.put(configId, {
+                  ...existing,
+                  configuration: payload
+              });
+
+        const savedId = String(response._id);
+        const saved = deepClone(response);
+
+        saved.configuration.sharedProjects ??= [];
+
+        if (isNew) {
+            delete configurationCache.value[configId];
+            delete formBeforeEdit.value[configId];
         }
-    });
-    return true;
+
+        configurations.value = [
+            ...(configurations.value || []).filter(
+                (doc) => doc._id !== savedId
+            ),
+            saved
+        ];
+
+        configurationCache.value[savedId] = deepClone(saved);
+
+        formBeforeEdit.value[savedId] = deepClone(saved.configuration);
+
+        if (state.currentEdit === configId) {
+            state.currentEdit = savedId;
+            form.value = configurationCache.value[savedId].configuration;
+
+            if (isNew) {
+                state.selectedEdit = [savedId];
+            }
+        }
+
+        $snackbar.show(isNew ? "Created Configuration" : "Configuration Saved");
+
+        return true;
+    } catch (error) {
+        $snackbar.show("Failed to save configuration");
+        return false;
+    } finally {
+        saving.value = false;
+    }
 };
 
 const {
