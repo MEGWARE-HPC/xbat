@@ -17,7 +17,7 @@
                     class="fb-toolbar fb-toolbar--selection"
                 >
                     <template v-if="mixedSelect">
-                        <v-tooltip location="bottom">
+                        <v-tooltip v-if="canDelete" location="bottom">
                             <template #activator="{ props: tipProps }">
                                 <span class="fb-toolbar-item" v-bind="tipProps">
                                     <v-btn
