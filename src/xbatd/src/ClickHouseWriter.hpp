@@ -15,6 +15,10 @@
 #include <sstream>
 #include <type_traits>
 #include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <iomanip>
+#include <limits>
 
 #include "CQueue.hpp"
 #include "definitions.hpp"
@@ -61,10 +65,11 @@ private:
         std::map<std::string, std::vector<std::string>> table_values;
         
         for (const auto &m : measurements) {
-            auto duration = m.ts.time_since_epoch();
-            auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+            const std::string ts = formatTimestamp(m.ts);
             
             std::ostringstream value;
+            // the default precision of six digits truncates floating point measurements
+            value << std::setprecision(std::numeric_limits<double>::digits10);
             value << "(";
             
             // Common fields for all measurement types
@@ -74,16 +79,16 @@ private:
             if constexpr (std::is_same_v<T, CQueue::BasicMeasurement<int64_t>> || 
                           std::is_same_v<T, CQueue::BasicMeasurement<double>>) {
                 // Basic measurements: (job_id, node, level, value, ts)
-                value << "," << m.value << "," << millis;
+                value << "," << m.value << "," << ts;
             } else if constexpr (std::is_same_v<T, CQueue::DeviceMeasurement<int64_t>> || 
                                  std::is_same_v<T, CQueue::DeviceMeasurement<double>>) {
                 // Device measurements: (job_id, node, level, device, value, ts)
-                value << ",'" << escapeString(m.device) << "'," << m.value << "," << millis;
+                value << ",'" << escapeString(m.device) << "'," << m.value << "," << ts;
             } else if constexpr (std::is_same_v<T, CQueue::TopologyMeasurement<int64_t>> || 
                                  std::is_same_v<T, CQueue::TopologyMeasurement<double>>) {
                 // Topology measurements: (job_id, node, level, thread, core, numa, socket, value, ts)
                 value << "," << m.thread << "," << m.core << "," << m.numa << "," << m.socket 
-                      << "," << m.value << "," << millis;
+                      << "," << m.value << "," << ts;
             }
             
             value << ")";
@@ -103,6 +108,27 @@ private:
             executeQuery(client, query.str());
         }
     }
+    /**
+     * @brief Format a timestamp as quoted UTC date and time with milliseconds ('YYYY-MM-DD hh:mm:ss.mmm')
+     *
+     * A number is ambiguous: ClickHouse before 26.8 reads an integer as milliseconds (the precision of the
+     * column), later versions read it as seconds. The textual form is read identically by all versions.
+     * All timestamp columns are defined as DateTime64(3, 'UTC').
+     */
+    static std::string formatTimestamp(const std::chrono::time_point<std::chrono::system_clock> &ts) {
+        const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(ts.time_since_epoch()).count();
+        const std::time_t seconds = static_cast<std::time_t>(millis / 1000);
+
+        std::tm utc{};
+        gmtime_r(&seconds, &utc);
+
+        char buffer[80];
+        std::snprintf(buffer, sizeof(buffer), "'%04d-%02d-%02d %02d:%02d:%02d.%03d'",
+                      utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
+                      utc.tm_hour, utc.tm_min, utc.tm_sec, static_cast<int>(millis % 1000));
+        return buffer;
+    }
+
     /**
      * @brief Escape a value for usage within a quoted SQL string
      */
