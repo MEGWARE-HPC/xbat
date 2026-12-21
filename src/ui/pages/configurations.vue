@@ -1,7 +1,13 @@
 <template>
     <div>
-        <v-container fluid>
-            <div class="page-layout">
+        <v-container fluid :aria-busy="saving">
+            <v-progress-linear
+                v-if="saving"
+                indeterminate
+                color="primary"
+                aria-label="Saving configuration"
+            />
+            <div class="page-layout" :inert="saving">
                 <div class="left">
                     <ConfigurationSidebar
                         :configuration-cache="configurationCache"
@@ -162,7 +168,11 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
-        <v-dialog v-model="state.showCloseDialog" max-width="520px">
+        <v-dialog
+            v-model="state.showCloseDialog"
+            max-width="520px"
+            :persistent="saving"
+        >
             <v-card>
                 <v-card-title>Close editor</v-card-title>
                 <v-card-text>
@@ -174,19 +184,27 @@
                     <v-btn
                         color="font-light"
                         text
+                        :disabled="saving"
                         @click="state.showCloseDialog = false"
                     >
                         Cancel
                     </v-btn>
 
-                    <v-btn color="danger" text @click="discardAndClose">
+                    <v-btn
+                        color="danger"
+                        text
+                        :disabled="saving"
+                        @click="discardAndClose"
+                    >
                         Discard & Close
                     </v-btn>
 
                     <v-btn
                         color="primary-light"
                         text
+                        :loading="saving"
                         :disabled="
+                            saving ||
                             !canEditCurrent ||
                             Object.values(validity)
                                 .map((x) => !!x)
@@ -510,6 +528,9 @@ const addConfig = ({ presetId = "", folderId = "" } = {}) => {
             // Duplicates are private by default.
             // Sharing must be explicitly configured afterwards.
             sharedProjects: []
+        },
+        misc: {
+            owner: $authStore.user.user_name
         }
     };
 
@@ -676,10 +697,16 @@ const {
     resetForm
 });
 
+const persistedConfigurationCache = computed(() =>
+    Object.fromEntries(
+        (configurations.value || []).map((doc) => [doc._id, doc])
+    )
+);
+
 const { selectedFolderNode, selectedFolderConfigs, myHomeNode, isManager } =
     useConfigurationFolder({
         folderTree,
-        configurationCache,
+        configurationCache: persistedConfigurationCache,
         selectedFolderId,
         userName: $authStore.user.user_name,
         userProjects: $authStore.user?.projects || [],
