@@ -11,9 +11,12 @@ description: Preparations to submit a job via UI
 
 Job configurations are powerful wrappers around your jobscript that provide you with extended control over your job as well as features like parameter substitution.
 
-Visit the `CONFIGURATIONS` tab and click `NEW CONFIGURATION` to create an empty configuration. As your first step, a few general options must be specified:
+Visit the `CONFIGURATIONS` tab, select your Home folder or one of your subfolders, and click `New Configuration` in the configuration browser to create an empty configuration.
+
+As your first step, a few general options must be specified:
 
 - **Configuration Name**: The name of the configuration (not the job).
+- **Folder**: Specifies the folder in which the configuration is stored. The folder can be selected using the folder picker, depending on your permissions.
 - **Iterations**: Specifies how often your job should be executed when submitting this configuration. This is helpful for running a job multiple times for statistical analysis.
 - **Share with Project**: Select projects that should have access to this configuration. See [Projects](/docs/user/projects) for more information.
 - **Measurement Interval**: Interval at which the job is monitored in seconds. The current minimum is 5 seconds.
@@ -26,20 +29,18 @@ Make sure shared configurations do not contain sensitive information like passwo
 Shared configurations only work with user-independent settings - other users do not have access to your home directory or environment variables.
 ::
 
-Each configuration is assigned a unique ID that can be used to submit jobs via the [API](/docs/user/api) as part of a [Continuous Integration setup](/docs/user/ci).
+Once saved, each configuration is assigned a unique ID that can be used to submit jobs via the [API](/docs/user/api) as part of a [Continuous Integration setup](/docs/user/ci).
 
 <img src="/img/configuration_settings.png" alt="Configuration Settings" class="img img-70">
 </img>
 
 ::Banner
-Users, managers, and admins can duplicate any configuration they have access to, including configurations shared with them.
+Regular users, managers, and admins can duplicate existing configurations, including configurations shared with them.
 
-The duplicate is created in the user's Home folder and is private by default. The original project's sharing settings are not copied.
-
-You can configure sharing for the duplicate separately.
+Duplicates are private by default and do not inherit project-sharing settings from the original configuration.
 ::
 
-For more information about folder organization, duplication, and permissions, see[Configuration Folders](/docs/user/get-started/configuration-folders).
+For more information about folder organization, duplication, backup and restore, and permissions, see [Configuration Folders](/docs/user/get-started/configuration-folders).
 
 ::Headline
 

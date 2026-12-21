@@ -15,10 +15,12 @@ Only privileged users can create and modify projects
 
 Projects enable sharing configurations and benchmark results with multiple users.
 
-Members of a project can view benchmarks shared with that project. They can also view, launch, and edit the contents of configurations shared with the project.
+Project members can view benchmarks shared with their projects. Sharing a benchmark does not grant regular project members permission to modify or delete benchmarks owned by other users.
 
-Project members cannot change the folder location or sharing scope of shared configurations, or move or delete the original configurations. These management operations remain restricted to the configuration owner and privileged users.
+Regular users can view, launch, edit, rename, and duplicate configurations shared with their projects.
 
-Managers and admins can manage configurations and benchmarks belonging to all users, regardless of project sharing settings.
+However, project members cannot move or delete configurations owned by other users, change their sharing settings, or transfer their ownership. These management operations remain restricted to the configuration owner and privileged users.
+
+Managers and admins can view and manage configurations belonging to all users, regardless of project sharing settings.
 
 See [Configuration Folders](/docs/user/get-started/configuration-folders) for more information about configuration management and permissions.
