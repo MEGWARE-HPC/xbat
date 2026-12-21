@@ -11,8 +11,11 @@ type PermissionContext = {
     userName: string;
     userLevel: number;
     UserLevelEnum: {
+        guest: number;
         user: number;
+        demo: number;
         manager: number;
+        admin: number;
     };
     userProjects?: Array<{
         _id?: unknown;
@@ -30,7 +33,10 @@ export function normalizeProjectId(value: unknown): string {
 }
 
 /**
- * Owner and Manager/Admin can manage a configuration.
+ * Regular users can manage their own configurations.
+ * Managers and admins can manage all configurations.
+ *
+ * Demo and guest accounts cannot manage configurations.
  *
  * Management includes:
  * - Delete
@@ -46,16 +52,25 @@ export function canManageConfiguration(
 
     const owner = doc.misc?.owner;
 
+    const isRegularUser = context.userLevel === context.UserLevelEnum.user;
+
+    const isPrivileged = context.userLevel >= context.UserLevelEnum.manager;
+
     return (
-        (context.userLevel === context.UserLevelEnum.user &&
-            owner === context.userName) ||
-        context.userLevel >= context.UserLevelEnum.manager
+        isPrivileged || (isRegularUser && !!owner && owner === context.userName)
     );
 }
 
 /**
- * Owner, Manager/Admin and members of a sharing project
- * can edit configuration contents.
+ * Regular users can edit their own configurations and
+ * configurations shared with their projects.
+ *
+ * Demo users can interactively edit their own configurations
+ * and configurations shared with accessible projects.
+ * These changes cannot be persisted.
+ *
+ * Managers and admins can edit all configurations.
+ * Guest accounts remain read-only.
  */
 export function canEditConfiguration(
     doc: ConfigurationPermissionDocument | null | undefined,
@@ -67,9 +82,17 @@ export function canEditConfiguration(
         return true;
     }
 
-    // Only regular users can edit shared configurations.
-    // Demo and guest accounts remain read-only.
-    if (context.userLevel !== context.UserLevelEnum.user) {
+    const isDemo = context.userLevel === context.UserLevelEnum.demo;
+
+    const isRegularUser = context.userLevel === context.UserLevelEnum.user;
+
+    const owner = doc.misc?.owner;
+
+    if (isDemo && !!owner && owner === context.userName) {
+        return true;
+    }
+
+    if (!isRegularUser && !isDemo) {
         return false;
     }
 
