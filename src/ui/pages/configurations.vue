@@ -400,6 +400,12 @@ watch(
     }
 );
 
+const normalizeVariables = (variables) => {
+    if (!Array.isArray(variables)) return [];
+
+    return variables.filter((variable) => variable?.key?.length);
+};
+
 const normalizeName = (v) => String(v || "").trim();
 
 const sibConfigName = ({ name, folderId, excludeId = "" }) => {
@@ -570,7 +576,7 @@ const save = async () => {
         const payload =
             configurationCache.value[state.currentEdit].configuration;
         // filter empty variables (only empty key)
-        payload.variables = payload.variables.filter((x) => x.key.length);
+        payload.variables = normalizeVariables(payload.variables);
         response = await $api.configurations.post({
             configuration: payload
         });
@@ -581,11 +587,9 @@ const save = async () => {
         const configId = state.currentEdit;
         const payload = configurations.value.find((x) => x._id === configId);
         payload.configuration = form.value;
-        if (payload.configuration.variables === undefined)
-            payload.configuration.variables = [];
-        // filter empty variables (only empty key)
-        payload.configuration.variables =
-            payload.configuration.variables.filter((x) => x.key.length);
+        payload.configuration.variables = normalizeVariables(
+            payload.configuration.variables
+        );
         response = await $api.configurations.put(state.currentEdit, payload);
         $snackbar.show("Configuration Saved");
     }
