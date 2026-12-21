@@ -5,32 +5,32 @@ import os
 import sys
 import time
 import webbrowser
+from collections.abc import Callable
 from enum import Enum
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
 import click  # type: ignore[import-not-found]
+import invoke.exceptions
 import pandas as pd
 import questionary
 import typer
 from fabric import Connection  # type: ignore[import-untyped]
 from invoke import Context
-import invoke.exceptions
 from rich import print
 from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
-from typing_extensions import Annotated
 
 from .api import (
     AccessTokenError,
     Api,
     BenchmarkRun,
     Configuration,
-    MeasurementLevel,
     MeasurementGroup,
+    MeasurementLevel,
 )
 
 os.environ["MPLBACKEND"] = "WebAgg"  # Seems to be required when plotting from uv.
@@ -94,7 +94,7 @@ class App(typer.Typer):
 
 app = App(
     no_args_is_help=True,
-    context_settings=dict(help_option_names=["-h", "--help"]),
+    context_settings={"help_option_names": ["-h", "--help"]},
     help="extended benchmarking automation tool (xbat) CLI.",
 )
 
@@ -119,9 +119,6 @@ def main(
         str, typer.Option(envvar="XBAT_BASE_URL")
     ] = "https://demo.xbat.dev",
     api_version: Annotated[str, typer.Option(envvar="XBAT_API_VERSION")] = "v1",
-    client_id: Annotated[str, typer.Option(envvar="XBAT_API_CLIENT_ID")] = os.getenv(
-        "XBAT_USER", "demo"
-    ),
     # Just for documentation in help
     access_token: Annotated[
         str | None,
@@ -147,7 +144,7 @@ def main(
         app.instance_label += (
             f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})"
         )
-    app.api = Api(app.instance_label, app.base_url, api_version, client_id)
+    app.api = Api(app.instance_label, app.base_url, api_version)
 
 
 def handle_errors(func: Callable) -> Callable:
@@ -159,7 +156,7 @@ def handle_errors(func: Callable) -> Callable:
             if isinstance(e, typer.Exit):
                 sys.exit(e.exit_code)
             if isinstance(e, click.exceptions.Abort):
-                raise e
+                raise
             print("[bold red]Error![/bold red]", e, file=sys.stderr)
             if isinstance(e, AccessTokenError) and e.no_credentials:
                 app_name = os.path.basename(sys.argv[0])
@@ -191,13 +188,9 @@ def login(
         )
     if ci and (not user or not password):
         raise ValueError(
-            " ".join(
-                [
-                    "When using the option --ci,",
-                    "credential must be provided using environment variables",
-                    "(XBAT_USER, XBAT_PASS)",
-                ]
-            )
+            "When using the option --ci, ",
+            "credential must be provided using environment variables ",
+            "(XBAT_USER, XBAT_PASS)",
         )
     if not ci and user and password:
         print("[bold blue]Found credentials in environment![/bold blue]")
@@ -369,9 +362,9 @@ def pull(
         int | None, typer.Option("--job-id", "-j", help="ID of a finished job.")
     ] = None,
     output_path: Annotated[
-        Path,
+        Path | None,
         typer.Option("--output-path", "-o", help="Path to output folder/file."),
-    ] = Path().absolute(),
+    ] = None,
     group: Annotated[
         MeasurementGroup | None,
         typer.Option("--group", "-g", help="Measurement group."),
@@ -392,13 +385,15 @@ def pull(
         bool, typer.Option("--verbose", "-v", help="Do not output status and result.")
     ] = False,
 ):
+    if output_path is None:
+        output_path = Path().absolute()
     file_format = "json" if as_json else "csv"
     if job_id is None:
         runs = app.api.benchmark_runs
         for k in list(runs):
             if runs[k].state != "done":
                 del runs[k]
-        jobs = dict()
+        jobs = {}
         for job in app.api.get_jobs(run_ids=[r for r in runs]):
             run = runs[job.run_number]
             label = run.name
@@ -411,7 +406,7 @@ def pull(
             jobs[job.job_id] = label
         job_id = questionary.select(
             "Select a job ID:",
-            choices=[dict(name=f"{k} {v}", value=k) for k, v in jobs.items()],
+            choices=[{"name": f"{k} {v}", "value": k} for k, v in jobs.items()],
         ).ask()
         if not job_id:
             raise typer.Abort()
@@ -439,13 +434,13 @@ def pull(
         }
         # Try to infer the group
         if not group:
-            for candidate_group in available_metrics:
-                if metric in available_metrics[candidate_group]:
+            for k, v in available_metrics.items():
+                if metric in v:
                     if group:
                         raise ValueError(
                             f'Metric "{metric}" is ambiguous. (Specify a group!)'
                         )
-                    group = MeasurementGroup(candidate_group)
+                    group = MeasurementGroup(k)
         assert group, '"None" should have been handled above'
         if metric not in available_metrics[group]:
             options_list = "\n- ".join([""] + available_metrics[group])
@@ -490,19 +485,20 @@ def roofline(
     }
     roofline_model_data = app.api.get_job_roofline(job_ids)
     if as_json:
-        output_json_data = dict(
-            node_benchmarks=node_hash_benchmarks,
-            jobs=dict(),
-        )
+        output_json_data = {
+            "node_benchmarks": node_hash_benchmarks,
+            "jobs": {},
+        }
         for job_id, job_data in roofline_model_data.items():
-            output_json_data["jobs"][job_id] = dict(
-                results=job_data, node_hashes=list(job_id_node_hashes[int(job_id)])
-            )
+            output_json_data["jobs"][job_id] = {
+                "results": job_data,
+                "node_hashes": list(job_id_node_hashes[int(job_id)]),
+            }
         print(json.dumps(output_json_data, indent=3))
     else:
 
         def flatten_metrics(data: dict[str, Any], prefix: str | None = None) -> dict:
-            metrics: dict[str, float] = dict()
+            metrics: dict[str, float] = {}
             for k, v in data.items():
                 full_k = f"{prefix}__{k}" if prefix else k
                 if isinstance(v, dict):
@@ -524,16 +520,16 @@ def roofline(
                     data_csv[k] = [None] * len(data_csv[index_key])  # Fill new key
                 data_csv[k].append(v)
 
-        output_csv_data: dict = dict(
-            node_hash=[],
-        )
+        output_csv_data: dict = {
+            "node_hash": [],
+        }
         for node_hash, benchmarks in node_hash_benchmarks.items():
             dict_to_csv_data(benchmarks, output_csv_data, "node_hash", node_hash)
         print(pd.DataFrame(output_csv_data).to_csv(index=False))
-        output_csv_data = dict(
-            job_id=[],
-            node_hashes=[],
-        )
+        output_csv_data = {
+            "job_id": [],
+            "node_hashes": [],
+        }
         for job_id, job_data in roofline_model_data.items():
             row_data = flatten_metrics(job_data)
             row_data["node_hashes"] = (
@@ -593,7 +589,7 @@ def plot_metric(
         ),
     ] = None,
 ):
-    kwargs: dict[str, list[str]] = dict()
+    kwargs: dict[str, list[str]] = {}
     if style is not None:
         kwargs["style"] = style
 
@@ -706,7 +702,7 @@ def plot_roofline_model(
         ),
     ] = None,
 ):
-    kwargs: dict[str, list[str]] = dict()
+    kwargs: dict[str, list[str]] = {}
     if style is not None:
         kwargs["style"] = style
 
@@ -799,7 +795,7 @@ def __start_config(
     if config_id is None:
         config_id = questionary.select(
             "Select a configuration:",
-            choices=[dict(name=f"{k} {v}", value=k) for k, v in configs.items()],
+            choices=[{"name": "{k} {v}", "value": k} for k, v in configs.items()],
         ).ask()
         if not config_id:
             raise typer.Abort()
@@ -852,13 +848,13 @@ def start(
         ),
     ] = False,
     share_projects: Annotated[
-        list[str],
+        list[str] | None,
         typer.Option(
             "--share-project",
             "-p",
             help="Explicitly share the benchmark run with these projects by name.",
         ),
-    ] = [],
+    ] = None,
     ci: Annotated[
         bool,
         typer.Option(
@@ -867,6 +863,8 @@ def start(
         ),
     ] = False,
 ):
+    if share_projects is None:
+        share_projects = []
     share_projects_ids = set()
     projects = app.api.projects
     projects_by_name = {p.name: p for p in projects}

@@ -1,13 +1,13 @@
-from collections.abc import Callable
 import importlib
 import json
-from pathlib import Path
 import sys
-from typing import Iterable
-from matplotlib import pyplot as plt
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
 import matplotlib.ticker as mticker
-from matplotlib.axes import Axes
 import numpy as np
+from matplotlib import pyplot as plt
+from matplotlib.axes import Axes
 from rich import print
 
 try:
@@ -24,11 +24,13 @@ def metric(
     ax: Axes | None = None,
     figsize: tuple[float, float] | None = None,
     iteration_in_label: bool = True,
-    style: list[str] = ["default", "grid"],
+    style: list[str] | None = None,
     dpi: float = 300,
     figure_scale: float = 1,
-    job_id_label_mapping: None | Callable[[str], str | str] = None,
+    job_id_label_mapping: None | Callable[[str], str] = None,
 ) -> Axes:
+    if style is None:
+        style = ["default", "grid"]
     if ax is not None and figsize is not None:
         raise ValueError('Parameters "ax" and "figsize" are mutually exclusive.')
     description = None
@@ -51,7 +53,7 @@ def metric(
                         f'[bold yellow]Warning![/bold yellow] No trace for table "{table}" in this file: {path}'
                     )
                     continue
-            trace = traces[table] if table else list(traces.values())[0]
+            trace = traces[table] if table else next(iter(traces.values()))
             job_id = trace["jobId"]
             variant = trace.get("variant")
             iteration = trace.get("iteration")
@@ -93,13 +95,15 @@ def roofline_model(
     show: bool = False,
     ax: Axes | None = None,
     figsize: tuple[float, float] | None = None,
-    style: list[str] = ["default", "grid"],
+    style: list[str] | None = None,
     dpi: float = 300,
     figure_scale: float = 1,
     plot_cache_bandwidth: bool = False,
     use_linear_scale: bool = False,
-    job_id_label_mapping: None | Callable[[str], str | str] = None,
+    job_id_label_mapping: None | Callable[[str], str] = None,
 ) -> Axes:
+    if style is None:
+        style = ["default", "grid"]
     assert not use_linear_scale or plot_cache_bandwidth != use_linear_scale, (
         "Cannot use linear scale when plotting cache bandwidth"
     )
@@ -116,20 +120,21 @@ def roofline_model(
         result_type = "average"
     assert result_type in ["peak", "median", "average", "total"]
     jobs = {k: v["results"][precision][result_type] for k, v in data["jobs"].items()}
-    roofline_model: dict[str, float] = dict()
+    roofline_model: dict[str, float] = {}
     if len(node_benchmarks) > 1:
         print(
             "[yellow]Multiple node types used! (Using lowest values for roofline ceiling.)[/yellow]"
         )
     for benchmark_data in node_benchmarks.values():
         for k, v in benchmark_data.items():
-            if k.startswith("bandwidth"):
-                if not (plot_cache_bandwidth or k.endswith("mem")):
-                    continue
+            if k.startswith("bandwidth") and not (
+                plot_cache_bandwidth or k.endswith("mem")
+            ):
+                continue
             roofline_model[k] = min(roofline_model.get(k, v), v)
     bw_labels = [
         "BW " + k.split("_")[1].replace("mem", "dram").upper()
-        for k in roofline_model.keys()
+        for k in roofline_model
         if k.startswith("bandwidth")
     ]
     bandwidths = [v for k, v in roofline_model.items() if k.startswith("bandwidth")]
@@ -222,8 +227,7 @@ def roofline_model(
 
         def format_x_ticks(value, tick_number):
             value_fmtd = str(value)
-            if value_fmtd.endswith(".0"):
-                value_fmtd = value_fmtd[:-2]
+            value_fmtd = value_fmtd.removesuffix(".0")
             return value_fmtd
 
         def format_y_ticks(value, tick_number):
@@ -235,8 +239,7 @@ def roofline_model(
                     break
                 value /= 1000
             value_fmtd = str(value)
-            if value_fmtd.endswith(".0"):
-                value_fmtd = value_fmtd[:-2]
+            value_fmtd = value_fmtd.removesuffix(".0")
             return f"{value_fmtd}{suffixes[i]}"
 
         ax.xaxis.set_major_formatter(mticker.FuncFormatter(format_x_ticks))

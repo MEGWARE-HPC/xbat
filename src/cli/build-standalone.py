@@ -37,8 +37,8 @@ def main():
         try:
             package_dir = pyproject["tool"]["setuptools"]["package-dir"]
             assert len(package_dir) == 1
-            script_path /= Path(list(package_dir.values())[0])
-        except Exception:
+            script_path /= Path(next(iter(package_dir.values())))
+        except Exception:  # noqa: BLE001
             print(
                 f'Could not parse "package-dir" (setuptools) from {pyproject_path}.',
                 file=sys.stderr,
@@ -50,7 +50,7 @@ def main():
                 script_path /= s
             script_path = script_path.with_suffix(".py")
             assert script_path.exists()
-        except Exception:
+        except Exception:  # noqa: BLE001
             print(
                 f'Could not parse Python source path for script "xbat" from {pyproject_path}.',
                 file=sys.stderr,

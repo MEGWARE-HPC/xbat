@@ -1,20 +1,22 @@
-from dataclasses import dataclass
 import http
 import json
 import os
+import sys
 import warnings
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, Iterable, TypeVar, cast
+from typing import Any, TypeVar, cast
 from urllib.parse import urlparse
 
 import keyring
-from keyrings.alt.file import PlaintextKeyring  # type: ignore[import-untyped]
 import keyring.backend
-from keyring.errors import NoKeyringError
 import requests
 import urllib3
+from keyring.errors import NoKeyringError
+from keyrings.alt.file import PlaintextKeyring  # type: ignore[import-untyped]
 
 
 class AccessTokenError(Exception):
@@ -109,13 +111,12 @@ def _localhost_suppress_security_warning(method: F) -> F:
     return cast(F, wrapper)
 
 
-class Api(object):
+class Api:
     def __init__(
         self,
         instance_label: str,
         base_url: str,
         version: str,
-        client_id: str,
     ) -> None:
         self.__instance_label = instance_label
         self.__base_url = base_url
@@ -125,22 +126,19 @@ class Api(object):
         self.__token_url = f"{self.__base_url}/oauth/token"
         self.__api_version = version
         self.__api_url = f"{self.__base_url}/api/{self.__api_version}"
-        self.__client_id = client_id
-        self.__keyring_system = f"xbat_{self.__client_id}"
+        self.__keyring_system = "xbat_cli"
         self.__verify_ssl = self.__host != "localhost"
         self.__access_token: str | None = None
         self.__init_noninteractive_keyring()
 
     def __init_noninteractive_keyring(self):
         old_umask = os.umask(0o077)  # Ensure restricted access to keyring file
-        unsuitable_backends = set(
-            [
-                "FailKeyring",
-                "ChainerBackend",
-                "PlaintextKeyring",  # Only explicit fallback
-                "CryptFileKeyring",  # Interactive only
-            ]
-        )
+        unsuitable_backends = {
+            "FailKeyring",
+            "ChainerBackend",
+            "PlaintextKeyring",  # Only explicit fallback
+            "CryptFileKeyring",  # Interactive only
+        }
         try:
             has_suitable = False
             for backend in keyring.backend.get_all_keyring():
@@ -164,12 +162,12 @@ class Api(object):
         headers = {
             "Content-Type": "application/x-www-form-urlencoded"
         } | self.__headers_accept("application/json")
-        data = dict(
-            grant_type="password",
-            username=user,
-            password=password,
-            client_id=self.__client_id,
-        )
+        data = {
+            "grant_type": "password",
+            "username": user,
+            "password": password,
+            "client_id": user,
+        }
         token_response = requests.post(
             self.__token_url,
             headers=headers,
@@ -244,9 +242,11 @@ class Api(object):
                 r["name"],
                 r["issuer"],
                 r["configuration"]["_id"] if r.get("configuration") else None,
-                r["configuration"]["configuration"]["configurationName"]
-                if r.get("configuration")
-                else None,
+                (
+                    r["configuration"]["configuration"]["configurationName"]
+                    if r.get("configuration")
+                    else None
+                ),
                 r["state"],
                 r["jobIds"],
             )
@@ -303,17 +303,21 @@ class Api(object):
         self,
         config_id: str,
         name: str,
-        share_project_ids: Iterable[str] = [],
-        variables: list[str] = [],
+        share_project_ids: Iterable[str] | None = None,
+        variables: list[str] | None = None,
     ) -> int:
+        if share_project_ids is None:
+            share_project_ids = []
+        if variables is None:
+            variables = []
         url = f"{self.__api_url}/benchmarks"
         headers = self.__headers_auth
-        payload = dict(
-            name=name,
-            configId=config_id,
-            sharedProjects=list(share_project_ids),
-            variables=variables,
-        )
+        payload = {
+            "name": name,
+            "configId": config_id,
+            "sharedProjects": list(share_project_ids),
+            "variables": variables,
+        }
         response = requests.post(
             url,
             headers=headers,
@@ -324,12 +328,10 @@ class Api(object):
         # TODO Temporary error handling. (Only necessary until API update.)
         try:
             return response.json()["data"]["runNr"]
-        except Exception:
+        except Exception:  # noqa: BLE001
             raise RuntimeError(
-                (
-                    "Benchmark was started, but could not determine the run number."
-                    + " (Check the web UI!)"
-                )
+                "Benchmark was started, but could not determine the run number."
+                + " (Check the web UI!)"
             )
 
     @_localhost_suppress_security_warning
@@ -343,7 +345,7 @@ class Api(object):
             raise ValueError("No values to update run with provided.")
         url = f"{self.__api_url}/benchmarks/{run_number}"
         headers = self.__headers_auth
-        payload: dict[str, Any] = dict()
+        payload: dict[str, Any] = {}
         if name is not None:
             payload["name"] = name
         if share_projects_ids is not None:
@@ -412,16 +414,18 @@ class Api(object):
             variant: str | None = None
             try:
                 variant = str(job_dict["configuration"]["jobscript"]["variantName"])
-            except Exception:
-                pass  # No variant found for this job
+            except Exception as e:  # noqa: BLE001
+                print("Error parsing variantName from:", job_dict, file=sys.stderr)
+                print(e, file=sys.stderr)
             job_state = None
             try:
                 job_state = job_dict["jobInfo"]["jobState"]
                 if isinstance(job_state, list):
                     job_state = ",".join(job_state)
                 job_state = job_state.lower()
-            except Exception:
-                pass  # Could not determine job state
+            except Exception as e:  # noqa: BLE001
+                print("Error parsing jobState from:", job_dict, file=sys.stderr)
+                print(e, file=sys.stderr)
             return Job(
                 int(job_dict["jobId"]),
                 str(job_state),
@@ -455,7 +459,7 @@ class Api(object):
             verify=self.__verify_ssl,
         )
         response.raise_for_status()
-        grouped_metrics: dict[str, list[str]] = dict()
+        grouped_metrics: dict[str, list[str]] = {}
         for group_name, group in response.json()["metrics"].items():
             grouped_metrics[group_name] = list(group.keys())
         return grouped_metrics
@@ -559,7 +563,7 @@ class Api(object):
         progress_callback: Callable[[float], None] | None = None,
     ) -> Path:
         if not isinstance(job_id, int):
-            raise ValueError("job_id must be an integer.")
+            raise TypeError("job_id must be an integer.")
         if metric and not group:
             raise ValueError("Cannot select metric if group is not provided.")
         if not metric and group:
@@ -570,7 +574,7 @@ class Api(object):
             raise ValueError("Invalid file format.")
         if file_format == "json" and not metric:
             raise ValueError('Single metric must be provided if file format is "json".')
-        params: dict[str, Any] = dict(level=level)
+        params: dict[str, Any] = {"level": level}
         if group:
             params["group"] = group
         if metric:
