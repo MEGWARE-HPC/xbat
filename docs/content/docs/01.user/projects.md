@@ -19,7 +19,7 @@ Project members can view benchmarks shared with their projects. Sharing a benchm
 
 Regular users can view, launch, edit, rename, and duplicate configurations shared with their projects.
 
-However, project members cannot move or delete configurations owned by other users, change their sharing settings, or transfer their ownership. These management operations remain restricted to the configuration owner and privileged users.
+However, project members cannot move or delete configurations owned by other users or change their sharing settings. These management operations remain restricted to the configuration owner and privileged users.
 
 Managers and admins can view and manage configurations belonging to all users, regardless of project sharing settings.
 

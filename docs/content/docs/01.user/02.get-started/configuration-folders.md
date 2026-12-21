@@ -59,7 +59,7 @@ Regular users who belong to a project with access to a shared configuration can:
 - Edit the configuration contents.
 - Duplicate the configuration into their own Home folder.
 
-Project members cannot move or delete the original configuration, change its sharing scope, or modify its ownership.
+Project members cannot move or delete the original configuration or change its sharing settings.
 
 These management operations remain restricted to the configuration owner and privileged users.
 
@@ -112,8 +112,6 @@ The following table describes the permissions of regular users acting as configu
 
 Managers and admins can view, edit, and manage configurations and folders belonging to other users, regardless of project sharing settings.
 
-Editing or moving an existing configuration does not change its ownership. Newly created and duplicated configurations belong to the user who creates them.
-
 ::Banner{type="info"}
 Guest accounts have read-only access to accessible configurations.
 
@@ -150,7 +148,7 @@ By default, the `Rename` strategy is selected.
 
 Project-sharing settings are preserved when restoring with the `All users (preserve owners)` option. For other restore scopes, restored configurations are private by default.
 
-After restoration, a summary is displayed indicating which configurations and folders were created, renamed, overwritten, skipped, or merged.
+After restoration, a summary is displayed showing the number of created, renamed, or overwritten configurations and folders, as well as skipped configurations and merged folders.
 
 ::Banner{type="warning"}
 Configuration backup files may contain sensitive information from job scripts and configuration variables. Store and handle these files securely.
