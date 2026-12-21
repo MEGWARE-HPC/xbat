@@ -6,7 +6,11 @@ from shared.mongodb import MongoDB
 from shared.date import get_current_datetime
 from shared.helpers import sanitize_mongo
 from backend.restapi.utils.ids import ensure_objectId, transform_objectId
-from backend.restapi.utils.users import get_user_from_token, can_modify_owned_doc
+from backend.restapi.utils.users import (
+    get_user_from_token,
+    can_modify_owned_doc,
+    can_create_owned_doc,
+)
 from backend.restapi.utils.folders import (
     check_folder_name,
     unique_folder_name,
@@ -109,6 +113,9 @@ def post():
     if user is None:
         raise httpErrors.Unauthorized()
 
+    if not can_create_owned_doc(user):
+        raise httpErrors.Forbidden()
+
     folder = request.json
     if folder is None:
         raise httpErrors.BadRequest("No folder data provided")
@@ -158,6 +165,9 @@ def put(_id):
     user = get_user_from_token()
     if user is None:
         raise httpErrors.Unauthorized()
+
+    if not can_create_owned_doc(user):
+        raise httpErrors.Forbidden()
 
     folder = request.json
 
@@ -232,6 +242,9 @@ def delete(_id):
 
     if user is None:
         raise httpErrors.Unauthorized()
+
+    if not can_create_owned_doc(user):
+        raise httpErrors.Forbidden()
 
     folder_id = ObjectId(_id)
     folder = db.getOne(COLLECTION_NAME, {"_id": folder_id})

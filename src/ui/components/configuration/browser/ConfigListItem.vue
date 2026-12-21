@@ -36,7 +36,11 @@
                         divided
                         variant="text"
                         density="compact"
-                        v-if="isHovering && userLevel >= UserLevelEnum.user"
+                        v-if="
+                            isHovering &&
+                            (userLevel === UserLevelEnum.user ||
+                                userLevel >= UserLevelEnum.manager)
+                        "
                         class="sb-action-group"
                     >
                         <v-btn

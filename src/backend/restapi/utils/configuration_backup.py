@@ -7,7 +7,7 @@ from shared.mongodb import MongoDB
 from shared.date import get_current_datetime
 from shared.helpers import sanitize_mongo, convert_jobscript_to_v0160
 from backend.restapi.utils.ids import ensure_objectId, coerce_objectid_list, normalize_string
-from backend.restapi.utils.users import get_user_from_token, is_privileged_user
+from backend.restapi.utils.users import get_user_from_token, is_privileged_user, can_create_owned_doc
 from backend.restapi.utils.folders import owner_folder, build_folder_map, find_existing_folder, next_unique_folder_name
 from backend.restapi.utils.configurations import find_existing_config, next_unique_config_name
 
@@ -287,6 +287,9 @@ def get_restore_scope():
 
     if user is None:
         raise httpErrors.Unauthorized()
+
+    if not can_create_owned_doc(user):
+        raise httpErrors.Forbidden()
 
     the_scope = normalize_string(
         request.values.get("scope") or request.args.get("scope")

@@ -77,12 +77,25 @@ def has_full_read_access(user):
     return user is not None and user.get("user_type") in FULL_READ_USER_TYPES
 
 
+def can_create_owned_doc(user):
+    """
+    Regular users and privileged users can create
+    configurations and configuration folders.
+    """
+    return user is not None and (user.get("user_type") == "user"
+                                 or is_privileged_user(user))
+
+
 def can_modify_owned_doc(user, owner):
     """
-    Owner can modify their own document.
-    Manager/admin can modify documents owned by others.
+    Regular users can modify their own documents.
+    Managers and admins can modify documents owned by others.
+    Guest and demo users have read-only access.
     """
     if user is None:
         return False
 
-    return user.get("user_name") == owner or is_privileged_user(user)
+    if is_privileged_user(user):
+        return True
+
+    return (user.get("user_type") == "user" and user.get("user_name") == owner)

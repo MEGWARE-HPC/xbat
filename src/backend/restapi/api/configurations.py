@@ -5,7 +5,11 @@ from shared.mongodb import MongoDB
 from shared.date import get_current_datetime
 from shared.helpers import sanitize_mongo
 from backend.restapi.utils.ids import ensure_objectId, transform_objectId
-from backend.restapi.utils.users import get_user_from_token, can_modify_owned_doc
+from backend.restapi.utils.users import (
+    get_user_from_token,
+    can_modify_owned_doc,
+    can_create_owned_doc,
+)
 from backend.restapi.utils.configurations import (
     check_config_name,
     check_config_folder,
@@ -86,6 +90,9 @@ def post():
     if user is None:
         raise httpErrors.Unauthorized()
 
+    if not can_create_owned_doc(user):
+        raise httpErrors.Forbidden()
+
     config = request.json
     if not config:
         raise httpErrors.BadRequest("No configuration provided")
@@ -129,6 +136,9 @@ def put(_id):
 
     if user is None:
         raise httpErrors.Unauthorized()
+
+    if not can_create_owned_doc(user):
+        raise httpErrors.Forbidden()
 
     config = request.json
 
@@ -231,6 +241,9 @@ def delete(_id):
 
     if user is None:
         raise httpErrors.Unauthorized()
+
+    if not can_create_owned_doc(user):
+        raise httpErrors.Forbidden()
 
     cfg = db.getOne(COLLECTION_NAME, {"_id": ensure_objectId(_id)})
 

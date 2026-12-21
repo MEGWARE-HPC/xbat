@@ -47,7 +47,8 @@ export function canManageConfiguration(
     const owner = doc.misc?.owner;
 
     return (
-        (!!owner && owner === context.userName) ||
+        (context.userLevel === context.UserLevelEnum.user &&
+            owner === context.userName) ||
         context.userLevel >= context.UserLevelEnum.manager
     );
 }

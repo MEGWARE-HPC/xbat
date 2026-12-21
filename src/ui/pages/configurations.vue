@@ -518,6 +518,13 @@ const resetForm = () => {
 };
 
 const save = async () => {
+    if ($store.demo || isDemoUser.value) {
+        $snackbar.show(
+            "Demo users have read-only access. Changes will not be saved."
+        );
+        return;
+    }
+
     if (!canEditCurrent.value) {
         $snackbar.show("You do not have permission to edit this configuration");
         return;

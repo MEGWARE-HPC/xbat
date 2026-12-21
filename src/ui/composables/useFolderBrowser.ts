@@ -107,7 +107,8 @@ export function useFolderBrowser(props: any, emit: any) {
         selectedFolderIds.value.filter((id) => {
             const node = folderNodeById.value.get(String(id));
             return (
-                (node?.misc?.owner && node.misc.owner === props.userName) ||
+                (props.userLevel === props.UserLevelEnum.user &&
+                    node?.misc?.owner === props.userName) ||
                 props.userLevel >= props.UserLevelEnum.manager
             );
         })
@@ -145,7 +146,9 @@ export function useFolderBrowser(props: any, emit: any) {
 
             return (
                 !!node &&
-                (node.misc?.owner === props.userName || isPrivileged.value)
+                ((props.userLevel === props.UserLevelEnum.user &&
+                    node.misc?.owner === props.userName) ||
+                    isPrivileged.value)
             );
         }
 
@@ -156,7 +159,7 @@ export function useFolderBrowser(props: any, emit: any) {
         () =>
             selectedFolderIds.value.length === 0 &&
             selectedConfigIds.value.length === 1 &&
-            props.userLevel >= props.UserLevelEnum.user &&
+            canCreate.value &&
             !!configById.value.get(String(selectedConfigIds.value[0]))
     );
 
@@ -177,7 +180,9 @@ export function useFolderBrowser(props: any, emit: any) {
     );
 
     const canCreate = computed(
-        () => props.userLevel > (props.UserLevelEnum?.guest ?? 0)
+        () =>
+            props.userLevel === props.UserLevelEnum.user ||
+            props.userLevel >= props.UserLevelEnum.manager
     );
 
     const isPrivileged = computed(
@@ -516,6 +521,8 @@ export function useFolderBrowser(props: any, emit: any) {
     };
 
     const canCreateInCurrentFolder = computed(() => {
+        if (!canCreate.value) return false;
+
         if (folderId.value === "__all__") {
             return isPrivileged.value;
         }
