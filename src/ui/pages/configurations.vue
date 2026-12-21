@@ -45,8 +45,6 @@
                         :variable-count="variableCount"
                         :variant-tab="state.variantTab"
                         @update:variantTab="state.variantTab = $event"
-                        :user-level="$authStore.userLevel"
-                        :UserLevelEnum="$authStore.UserLevelEnum"
                         @add-variant="addVariant"
                         @remove-variant="removeVariant"
                         @save="save"
@@ -652,8 +650,9 @@ const executeAction = async (action, target) => {
         return;
     }
 
-    if (action == "delete") {
+    if (action === "delete") {
         const targetDoc = configurationCache.value[target];
+
         if (!canManageConfiguration(targetDoc, permissionContext.value)) {
             $snackbar.show(
                 "You do not have permission to delete this configuration"
@@ -663,15 +662,27 @@ const executeAction = async (action, target) => {
             return;
         }
 
-        delete configurationCache.value[state.currentEdit];
-        if (!currentEditNotYetSaved.value) {
+        const isPersisted = (configurations.value || []).some(
+            (doc) => String(doc._id) === String(target)
+        );
+
+        delete configurationCache.value[target];
+
+        if (isPersisted) {
             await $api.configurations.delete(target);
             await fetchConfigurations();
         }
-        if (target == state.currentEdit) state.selectedEdit = [];
+
+        if (String(target) === String(state.currentEdit)) {
+            state.selectedEdit = [];
+        }
+
+        state.showActionDialog = false;
+        $snackbar.show("Deleted configuration");
+        return;
     }
+
     state.showActionDialog = false;
-    $snackbar.show("Deleted configuration");
 };
 
 const removeVariant = (i) => {

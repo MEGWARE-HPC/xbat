@@ -81,6 +81,20 @@ def post():
     folder = transform_objectId(folder, "folder")
 
     parent_id = folder["folder"].get("parentFolderId")
+    if parent_id:
+        parent = db.getOne(
+            COLLECTION_NAME,
+            {"_id": parent_id},
+            {"misc.owner": 1},
+        )
+
+        if parent is None:
+            raise httpErrors.NotFound("Parent folder not found")
+
+        parent_owner = (parent.get("misc") or {}).get("owner")
+
+        if parent_owner != user["user_name"]:
+            raise httpErrors.Forbidden()
     name = check_folder_name(folder)
 
     unique_folder_name(parent_id, name)

@@ -2,7 +2,10 @@
     <!-- Table header -->
     <div class="fb-row fb-row--head" :style="rowGridStyle">
         <div class="fb-col fb-col--check">
-            <div class="fb-check-hitbox fb-check-hitbox--head">
+            <div
+                class="fb-check-hitbox fb-check-hitbox--head"
+                @click.stop="headerCheck = !headerCheck"
+            >
                 <v-checkbox-btn
                     v-model="headerCheck"
                     :indeterminate="headerState"

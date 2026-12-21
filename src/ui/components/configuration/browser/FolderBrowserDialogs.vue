@@ -57,6 +57,15 @@
                     item-value="_id"
                     label="Share with Project(s)"
                 />
+                <div
+                    v-if="props.shareProjectsMixed"
+                    class="text-warning text-caption mt-2"
+                >
+                    The selected configurations have different sharing settings.
+                    Applying will replace the sharing settings for all selected
+                    configurations. Leave all projects unselected to remove
+                    sharing.
+                </div>
                 <div class="text-medium-emphasis text-caption mt-2">
                     <template v-if="props.isPrivileged">
                         Managers and admins can update sharing for
@@ -531,7 +540,8 @@ const props = defineProps({
     backupScopeItems: { type: Array, default: () => [] },
     conflictStrategyItems: { type: Array, default: () => [] },
     restoreModeLabel: { type: Function, required: true },
-    isPrivileged: { type: Boolean, default: false }
+    isPrivileged: { type: Boolean, default: false },
+    shareProjectsMixed: { type: Boolean, default: false }
 });
 
 const emit = defineEmits([

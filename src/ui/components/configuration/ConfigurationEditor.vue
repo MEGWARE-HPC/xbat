@@ -461,6 +461,7 @@
                                         v-model="form.jobscript[i]"
                                         auto-resize
                                         constrained-jobscript
+                                        :readonly="!canEdit"
                                         @update:validity="
                                             validity.jobscript = $event
                                         "
@@ -524,10 +525,7 @@ const props = defineProps({
     partitionTree: { type: Array, default: () => [] },
 
     variableCount: { type: Number, default: 0 },
-
-    variantTab: { type: Number, required: true },
-    userLevel: { type: Number, required: true },
-    UserLevelEnum: { type: Object, required: true }
+    variantTab: { type: Number, required: true }
 });
 
 const emit = defineEmits([
