@@ -38,13 +38,12 @@ def _validate_parent_folder(
     if parent_id is None:
         return
 
-    if current_folder_id is not None:
-        descendants = collect_folder_ids(current_folder_id)
-
-        if parent_id in descendants:
-            raise httpErrors.BadRequest(
-                "A folder cannot be moved into itself or one of its descendants"
-            )
+    # A direct self-reference can be rejected immediately.
+    # The current folder has already been fetched and authorized
+    # by the caller.
+    if current_folder_id is not None and parent_id == current_folder_id:
+        raise httpErrors.BadRequest(
+            "A folder cannot be moved into itself or one of its descendants")
 
     parent = db.getOne(
         COLLECTION_NAME,
@@ -59,6 +58,15 @@ def _validate_parent_folder(
 
     if parent_owner != owner:
         raise httpErrors.Forbidden()
+
+    # Only traverse the subtree when a real parent change is requested.
+    if current_folder_id is not None:
+        descendants = collect_folder_ids(current_folder_id)
+
+        if parent_id in descendants:
+            raise httpErrors.BadRequest(
+                "A folder cannot be moved into itself or one of its descendants"
+            )
 
 
 def get_all(structure='tree'):
@@ -174,6 +182,9 @@ def put(_id):
     folder["misc"]["created"] = (existing.get("misc") or {}).get("created")
     folder["misc"]["edited"] = get_current_datetime()
 
+    existing_parent_id = ensure_objectId((existing.get("folder")
+                                          or {}).get("parentFolderId"))
+
     raw_parent_id = folder["folder"].get("parentFolderId")
 
     folder = transform_objectId(folder, "folder")
@@ -186,7 +197,7 @@ def put(_id):
     _validate_parent_folder(
         parent_id,
         existing_owner,
-        current_folder_id=fid,
+        current_folder_id=(fid if parent_id != existing_parent_id else None),
     )
 
     name = check_folder_name(folder)
