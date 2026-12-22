@@ -1,7 +1,9 @@
 import logging
 import threading
 import python_freeipa
+import requests
 from flask import current_app as app
+from shared import httpErrors
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,13 @@ class IPAConnection(object):
     _lock = threading.Lock()
 
     @classmethod
+    def _unavailable(cls, e):
+        logger.error("IPA server unreachable - %s", e)
+        # discard the client so the next request reconnects
+        cls.client = None
+        return httpErrors.AuthProviderUnavailableError()
+
+    @classmethod
     def get_client(cls, new=False):
         # double check client for None reduces number expensive lock operations
         if new or not cls.client:
@@ -50,6 +59,8 @@ class IPAConnection(object):
         try:
             client.login(user, password).logout()
             return True
+        except requests.exceptions.RequestException as e:
+            raise cls._unavailable(e) from e
         except (python_freeipa.exceptions.InvalidSessionPassword,
                 python_freeipa.exceptions.Unauthorized) as e:
             logger.error("Login attempt at IPA failed for user '%s' - %s",
@@ -68,6 +79,8 @@ class IPAConnection(object):
             user_info = client.user_show(user)
             session.logout()
             return user_info
+        except requests.exceptions.RequestException as e:
+            raise cls._unavailable(e) from e
         except (python_freeipa.exceptions.InvalidSessionPassword,
                 python_freeipa.exceptions.Unauthorized) as e:
             logger.error(

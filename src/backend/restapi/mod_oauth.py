@@ -1,5 +1,4 @@
 import re
-import pam
 from authlib.integrations.flask_oauth2 import AuthorizationServer
 from authlib.oauth2.rfc6749 import grants
 from authlib.oauth2.rfc7009 import RevocationEndpoint
@@ -10,6 +9,7 @@ from shared.helpers import get_entry_string
 from shared.date import get_current_datetime
 from backend.restapi.auth.ipa import IPAConnection
 from backend.restapi.auth.ldap import LDAPConnection
+from backend.restapi.auth import pam_auth
 from backend.restapi.auth.models import Client, Token, User
 from backend.restapi.grpc_client import XbatCtldRpcClient
 from backend.restapi.valkey import Valkey
@@ -113,6 +113,44 @@ class PasswordGrant(grants.ResourceOwnerPasswordCredentialsGrant):
         raise httpErrors.OAuthLoginGrantError()
 
 
+def with_demo_hint(error):
+    """In demo mode only internal accounts can log in, point users to the demo account."""
+    if app.config["DEMO_MODE"]:
+        demo_user = app.config["CONFIG"]["demo"].get("user", "demo")
+        error.description = f"{error.description.rstrip('.')}. This is a demo instance, please log in with the demo account '{demo_user}'."
+    return error
+
+
+def authenticate_external(username, password):
+    """
+    Authenticate user against the configured external authentication provider.
+
+    :return: user information or None if authentication failed
+    :raises AuthProviderUnavailableError: if the provider cannot be reached
+    """
+    if AUTHENTICATION_PROVIDER == "ipa":
+        info = ipa.get_user(user=username, password=password)
+        if info is not None:
+            return info["result"]
+        app.logger.error("Authentication against IPA failed for user '%s'",
+                         username)
+
+    elif AUTHENTICATION_PROVIDER == "ldap":
+        if ldap.auth_user(user=username, password=password):
+            # ldap does not provide user details
+            return rpcClient.get_user_info(username)
+        app.logger.error("Authentication against LDAP failed for user '%s'",
+                         username)
+
+    elif AUTHENTICATION_PROVIDER == "pam":
+        if pam_auth.auth_user(username, password):
+            return rpcClient.get_user_info(username)
+        app.logger.error("Authentication against PAM failed for user '%s'",
+                         username)
+
+    return None
+
+
 def validate_client(client_id):
     """
     Validates user based on blacklist/whitelist and credentials with external authorization provider.
@@ -163,38 +201,18 @@ def validate_client(client_id):
         raise httpErrors.OAuthLoginError(
             f"User '{username}' blocked from login due to inactive account")
 
-    user_info = None
-
-    if AUTHENTICATION_PROVIDER == "ipa":
-        info = ipa.get_user(user=username, password=password)
-        if info is not None:
-            user_info = info["result"]
-        else:
-            app.logger.error("Authentication against IPA failed for user '%s'",
-                             username)
-
-    elif AUTHENTICATION_PROVIDER == "ldap":
-        authenticated = ldap.auth_user(user=username, password=password)
-        if authenticated:
-            # ldap does not provide user details
-            user_info = rpcClient.get_user_info(username)
-        else:
-            app.logger.error(
-                "Authentication against LDAP failed for user '%s'", username)
-
-    elif AUTHENTICATION_PROVIDER == "pam":
-        if pam.authenticate(username, password, print_failure_messages=True):
-            user_info = rpcClient.get_user_info(username)
-        else:
-            app.logger.error("Authentication against PAM failed for user '%s'",
-                             username)
+    try:
+        user_info = authenticate_external(username, password)
+    except httpErrors.AuthProviderUnavailableError as e:
+        # an unreachable provider must not count as failed login
+        raise with_demo_hint(e)
 
     # TODO raise proper error according to reason (invalid password, blocked etc.)
     if user_info is None or not bool(user_info) or not (
             "uidnumber" in user_info
     ) or not ("gidnumber" in user_info) or not ("homedirectory" in user_info):
         record_failed_login(username)
-        raise httpErrors.OAuthLoginError()
+        raise with_demo_hint(httpErrors.OAuthLoginError())
 
     uid = get_entry_string(user_info["uidnumber"])
     gid = get_entry_string(user_info["gidnumber"])

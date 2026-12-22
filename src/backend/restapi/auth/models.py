@@ -1,6 +1,5 @@
 import secrets
 import time
-import pam
 import bcrypt
 from authlib.oauth2.rfc6749 import scope_to_list, list_to_scope
 from flask import current_app as app
@@ -9,6 +8,7 @@ from shared.auth import encrypt_pw, old_sha1_check
 from shared.helpers import filter_dict
 from backend.restapi.auth.ipa import IPAConnection
 from backend.restapi.auth.ldap import LDAPConnection
+from backend.restapi.auth import pam_auth
 
 AUTHENTICATION_PROVIDER = app.config["CONFIG"]["authentication"]["provider"]
 
@@ -104,7 +104,7 @@ class User():
         if AUTHENTICATION_PROVIDER == "ipa":
             return ipa.auth_user(self.user_name, password)
         elif AUTHENTICATION_PROVIDER == "pam":
-            return pam.authenticate(self.user_name, password)
+            return pam_auth.auth_user(self.user_name, password)
         elif AUTHENTICATION_PROVIDER == "ldap":
             return ldap.auth_user(self.user_name, password)
 

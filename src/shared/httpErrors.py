@@ -8,6 +8,12 @@ class OAuthLoginError(HTTPException):
     name = "LoginError"
 
 
+class AuthProviderUnavailableError(HTTPException):
+    code = 503
+    description = 'Authentication provider is currently unavailable. Please try again later.'
+    name = "LoginError"
+
+
 class OAuthLoginGrantError(HTTPException):
     code = 401
     description = 'Invalid credentials'
