@@ -2,6 +2,8 @@ import builtins
 import contextlib
 import json
 import os
+import requests
+import shlex
 import sys
 import time
 import webbrowser
@@ -85,9 +87,8 @@ class App(typer.Typer):
                 os.EX_OK == self.exec_cmd(f"where {command}")[0])
 
     def check_file_exists(self, path: Path | str) -> bool:
-        return (os.EX_OK == self.exec_cmd(f"ls {path}")[0] or
-                # Try again for Windows CMD
-                os.EX_OK == self.exec_cmd(f"dir {path}")[0])
+        return os.EX_OK == self.exec_cmd(
+            f"test -f -- {shlex.quote(str(path))}")[0]
 
 
 app = App(
@@ -292,17 +293,20 @@ def ls(
     configs = app.api.configurations
 
     def get_config(run: BenchmarkRun) -> tuple[str, str]:
-        if run.config_id:
-            return (
-                run.config_id,
-                "N/A" if run.config_id not in configs else str(
-                    configs[run.config_id]),
-            )
-        else:
-            return ("N/A", "N/A")
+        config = configs.get(run.config_id or "")
+
+        config_name = (run.config_name or (config.name if config else None)
+                       or "N/A")
+
+        return run.config_id or "N/A", config_name
 
     if filter_config:
-        runs = [r for r in runs if get_config(r) == filter_config]
+        needle = filter_config.casefold()
+
+        runs = [
+            run for run in runs if (run.config_id == filter_config
+                                    or get_config(run)[1].casefold() == needle)
+        ]
     columns = ["run", "name", "config", "config_name", "issuer", "run_state"]
     job_variant_state: dict[int, tuple[str, str]] = {}
     if filter_variant and not list_jobs:
@@ -411,10 +415,17 @@ def pull(
         typer.Option("--json", help="Output as JSON instead of CSV.")] = False,
     verbose: Annotated[
         bool,
-        typer.
-        Option("--verbose", "-v", help="Do not output status and result."
-               )] = False,
+        typer.Option(
+            "--verbose",
+            "-v",
+            help="Show download progress and print downloaded data.",
+        ),
+    ] = False,
 ):
+    if not runs:
+        raise ValueError(
+            "No finished benchmark runs with available jobs were found.")
+
     if output_path is None:
         output_path = Path().absolute()
     file_format = "json" if as_json else "csv"
@@ -488,8 +499,17 @@ def pull(
                 lambda x: progress.update(task, completed=x),
             )
     if verbose:
-        df = pd.read_csv(output_path)
-        print(df)
+        if file_format == "csv":
+            df = pd.read_csv(output_path)
+            print(df)
+        else:
+            data = json.loads(output_path.read_text(encoding="utf-8"))
+
+            builtins.print(json.dumps(
+                data,
+                indent=2,
+                ensure_ascii=False,
+            ))
 
 
 @app.command(help="Show the roofline model data of one or more finished jobs.")
@@ -508,7 +528,7 @@ def roofline(
         j.job_id: j.node_hashes
         for j in app.api.get_jobs(job_ids=job_ids)
     }
-    node_hashes = set.union(*job_id_node_hashes.values())
+    node_hashes = set().union(*job_id_node_hashes.values())
     node_hash_benchmarks = {
         n["hash"]: n["benchmarks"]
         for n in app.api.nodes.values()
@@ -781,46 +801,95 @@ def __start_job_script(
     job_name: str | None,
     share_projects_ids: set[str],
     ci: bool,
+    registration_timeout: float = 120.0,
 ) -> int:
+    if registration_timeout <= 0:
+        raise ValueError("Registration timeout must be positive.")
+
     if not app.check_command_exits("sbatch"):
         raise RuntimeError(
-            f"No sbatch executable found. (Is Slurm installed on {app.exec_cmd('hostname')[1]}?)"
-        )
+            f"No sbatch executable found. "
+            f"(Is Slurm installed on {app.exec_cmd('hostname')[1]}?)")
+
     if not app.check_file_exists(job_script_path):
-        raise RuntimeError(
+        raise FileNotFoundError(
             f"No job script found at this path: {job_script_path}")
+
     sbatch_args = [
         "sbatch",
         "--constraint=xbat",
         "--exclusive",
         "--wait-all-nodes=1",
         "--parsable",
-        str(job_script_path),
     ]
+
     if job_name:
-        sbatch_args.insert(1, f"--job-name={job_name}")
-    status, stdout, stderr = app.exec_cmd(" ".join(sbatch_args))
-    job_id_str = stdout.strip()
-    if status == os.EX_OK:
-        if not ci:
-            print(
-                f"[italic white]Waiting for xbat to pick up job with ID {job_id_str}...[/italic white]"
-            )
-        runs: list[BenchmarkRun] = []
-        while len(runs) == 0:
-            runs = [
-                r for r in app.api.benchmark_runs.values()
-                if int(job_id_str) in r.job_ids
-            ]
-            try:
-                time.sleep(1)
-            except KeyboardInterrupt:
-                raise typer.Abort()
-        run_number = runs[0].run_number
-    else:
+        sbatch_args.append(f"--job-name={job_name}")
+
+    sbatch_args.append(str(job_script_path))
+
+    status, stdout, stderr = app.exec_cmd(shlex.join(sbatch_args))
+
+    if status != os.EX_OK:
         raise RuntimeError((stdout + stderr).strip())
-    if len(share_projects_ids) > 0:
-        app.api.update_run(run_number, share_projects_ids=share_projects_ids)
+
+    # Slurm --parsable can return JOBID or JOBID;CLUSTER.
+    job_id_str = stdout.strip().split(";", 1)[0]
+
+    if not job_id_str.isdecimal():
+        raise RuntimeError(f"Slurm returned an invalid job ID: {stdout!r}")
+
+    job_id = int(job_id_str)
+
+    if not ci:
+        print(f"[italic white]Waiting for XBAT to register "
+              f"Slurm job {job_id}...[/italic white]")
+
+    deadline = time.monotonic() + registration_timeout
+    runs: list[BenchmarkRun] = []
+    last_error: Exception | None = None
+
+    while time.monotonic() < deadline:
+        try:
+            runs = [
+                run for run in app.api.benchmark_runs.values()
+                if job_id in run.job_ids
+            ]
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            last_error = exc
+
+        if len(runs) > 1:
+            raise RuntimeError(
+                f"Multiple XBAT benchmark runs found for Slurm job {job_id}.")
+
+        if runs:
+            break
+
+        remaining = deadline - time.monotonic()
+
+        if remaining <= 0:
+            break
+
+        try:
+            time.sleep(min(1.0, remaining))
+        except KeyboardInterrupt:
+            raise typer.Abort()
+
+    if not runs:
+        raise TimeoutError(
+            f"Slurm job {job_id} was submitted successfully, "
+            f"but XBAT did not register it within "
+            f"{registration_timeout:.0f} seconds. "
+            f"The Slurm job may still be running.") from last_error
+
+    run_number = runs[0].run_number
+
+    if share_projects_ids:
+        app.api.update_run(
+            run_number,
+            share_projects_ids=share_projects_ids,
+        )
+
     return run_number
 
 
@@ -878,6 +947,13 @@ def start(
             help="Explicitly name the benchmark run.",
         ),
     ] = None,
+    registration_timeout: Annotated[
+        float,
+        typer.Option(
+            "--registration-timeout",
+            help="Maximum time in seconds to wait for XBAT job registration.",
+        ),
+    ] = 120.0,
     share_flag: Annotated[
         bool,
         typer.Option(
@@ -905,19 +981,26 @@ def start(
 ):
     if share_projects is None:
         share_projects = []
-    share_projects_ids = set()
-    projects = app.api.projects
-    projects_by_name = {p.name: p for p in projects}
-    for project_name in share_projects:
-        if len(projects_by_name) != len(projects):
-            warn(
-                "Project names are not unique.",
-                "(Ignoring explicit sharing.)",
-            )
-            break
-        if project_name not in projects_by_name:
-            raise ValueError(f"No such project: {project_name}")
-        share_projects_ids.add(projects_by_name[project_name].project_id)
+
+    share_projects_ids: set[str] = set()
+    if share_projects:
+        projects_by_name: dict[str, list[Any]] = {}
+
+        for project in app.api.projects:
+            projects_by_name.setdefault(project.name, []).append(project)
+
+        for project_name in share_projects:
+            matches = projects_by_name.get(project_name, [])
+
+            if not matches:
+                raise ValueError(f"No such project: {project_name}")
+
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Project name '{project_name}' is ambiguous. "
+                    "Please use a unique project name.")
+
+            share_projects_ids.add(matches[0].project_id)
 
     run_number: int | None = None
     if start_type == StartType.config:
@@ -935,6 +1018,7 @@ def start(
             name,
             share_projects_ids,
             ci,
+            registration_timeout,
         )
     else:
         raise RuntimeError("Unreachable code somehow reached.")
