@@ -17,6 +17,7 @@ type EditorState = {
 
 type ConfigurationCacheValue = {
     configuration?: Record<string, any>;
+    misc?: { owner?: string };
 };
 
 type UseConfigurationEditorParams = {
@@ -28,7 +29,7 @@ type UseConfigurationEditorParams = {
     currentEditNotYetSaved: ComputedRef<boolean>;
     folderTree: Ref<TreeNode[] | null | undefined>;
     userName: string;
-    save: () => Promise<void>;
+    save: () => Promise<boolean>;
     resetForm: () => void;
 };
 
@@ -46,6 +47,16 @@ export function useConfigurationEditor({
 }: UseConfigurationEditorParams) {
     const showFolderPickerDialog = ref(false);
     const editorFolderTree = ref<any[]>([]);
+
+    const currentOwner = computed(() => {
+        if (currentEditNotYetSaved.value) {
+            return userName;
+        }
+
+        return (
+            configurationCache.value[state.currentEdit]?.misc?.owner || userName
+        );
+    });
 
     const hasUnsavedChanges = computed(() => {
         const id = state.currentEdit;
@@ -78,7 +89,10 @@ export function useConfigurationEditor({
     };
 
     const saveAndClose = async () => {
-        await save();
+        const saved = await save();
+        if (!saved) {
+            return;
+        }
         state.showCloseDialog = false;
         closeEditor();
     };
@@ -98,7 +112,10 @@ export function useConfigurationEditor({
     };
 
     const folderPathById = computed(() =>
-        buildConfigurationFolderPathMap(folderTree.value || [], userName)
+        buildConfigurationFolderPathMap(
+            folderTree.value || [],
+            currentOwner.value
+        )
     );
 
     const editorFolderPath = computed(() => {
@@ -131,9 +148,9 @@ export function useConfigurationEditor({
 
     const openFolderPicker = () => {
         const fullTree = folderTree.value || [];
-        const myHome = findUserHomeTree(fullTree, userName);
+        const ownerHome = findUserHomeTree(fullTree, currentOwner.value);
 
-        if (!myHome) {
+        if (!ownerHome) {
             editorFolderTree.value = [];
             showFolderPickerDialog.value = true;
             return;
@@ -141,11 +158,11 @@ export function useConfigurationEditor({
 
         editorFolderTree.value = [
             {
-                id: String(myHome.id),
+                id: String(ownerHome.id),
                 name: HOME_FOLDER_LABEL,
                 path: HOME_FOLDER_LABEL,
                 children: buildMoveTree(
-                    myHome.children || [],
+                    ownerHome.children || [],
                     HOME_FOLDER_LABEL
                 )
             }
