@@ -131,18 +131,48 @@ def main(
     remote_port = parsed_url.port
     if not remote_port:
         remote_port = 443 if parsed_url.scheme.lower() == "https" else 80
-    app.local_port = ssh_forwarding_port if ssh_forwarding_port else remote_port
+
+    configured_url = urlparse(base_url)
+
+    remote_port = configured_url.port or (443 if configured_url.scheme.lower()
+                                          == "https" else 80)
+
+    app.local_port = (ssh_forwarding_port
+                      if ssh_forwarding_port is not None else remote_port)
+
+    api_base_url = base_url.rstrip("/")
+
     if ssh_forwarding_target and not show_help:
         app.connection = Connection(ssh_forwarding_target)
-        remote_host = app.connection.run("hostname", hide=True).stdout.strip()
+
+        remote_host = app.connection.run(
+            "hostname",
+            hide=True,
+        ).stdout.strip()
+
         app.forward_ctx = contextlib.ExitStack()
-        forward = app.connection.forward_local(app.local_port,
-                                               remote_port=remote_port,
-                                               remote_host=remote_host)
+
+        forward = app.connection.forward_local(
+            app.local_port,
+            remote_port=remote_port,
+            remote_host=remote_host,
+        )
+
         app.forward_ctx.enter_context(forward)
+
+        # Replace the remote endpoint with the local forwarding endpoint.
+        api_base_url = configured_url._replace(
+            netloc=f"localhost:{app.local_port}").geturl()
+
         app.instance_label += (
             f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})")
-    app.api = Api(app.instance_label, app.base_url, api_version)
+
+    app.api = Api(
+        app.instance_label,
+        api_base_url,
+        api_version,
+        access_token,
+    )
 
 
 def handle_errors(func: Callable) -> Callable:
@@ -506,7 +536,11 @@ def roofline(
                 if isinstance(v, dict):
                     metrics |= flatten_metrics(v, full_k)
                 else:
-                    assert isinstance(v, float)
+                    if isinstance(v, bool) or not isinstance(v, (int, float)):
+                        raise TypeError(
+                            f"Expected numeric value for {full_k}, got {type(v).__name__}"
+                        )
+
                     metrics[full_k] = v
             return metrics
 

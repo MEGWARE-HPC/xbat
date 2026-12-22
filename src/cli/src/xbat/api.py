@@ -18,6 +18,9 @@ import urllib3
 from keyring.errors import NoKeyringError
 from keyrings.alt.file import PlaintextKeyring  # type: ignore[import-untyped]
 
+DEFAULT_REQUEST_TIMEOUT = (5, 30)
+DOWNLOAD_REQUEST_TIMEOUT = (5, 300)
+
 
 class AccessTokenError(Exception):
 
@@ -394,55 +397,68 @@ class Api:
         job_ids: list[int] | None = None,
     ) -> list[Job]:
         jobs_url = f"{self.__api_url}/jobs?short=true"
-        if run_ids:
-            jobs_url += "&runNrs="
-            for i, run in enumerate(run_ids):
-                if i > 0:
-                    jobs_url += ","
-                jobs_url += str(run)
-        if job_ids:
-            jobs_url += "&jobIds="
-            for i, job in enumerate(job_ids):
-                if i > 0:
-                    jobs_url += ","
-                jobs_url += str(job)
+        if run_ids is not None and job_ids is not None:
+            raise ValueError("Specify either run_ids or job_ids, not both.")
+
+        if run_ids is not None and not run_ids:
+            return []
+
+        if job_ids is not None and not job_ids:
+            return []
+        params = {"short": "true"}
+
+        if run_ids is not None:
+            params["runNrs"] = ",".join(map(str, run_ids))
+
+        if job_ids is not None:
+            params["jobIds"] = ",".join(map(str, job_ids))
+
         headers = self.__headers_accept(
             "application/json") | self.__headers_auth
+
         response = requests.get(
             jobs_url,
             headers=headers,
+            params=params,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
 
         def parse_job(job_dict: dict[str, Any]) -> Job:
-            variant: str | None = None
-            try:
-                variant = str(
-                    job_dict["configuration"]["jobscript"]["variantName"])
-            except Exception as e:  # noqa: BLE001
-                print("Error parsing variantName from:",
-                      job_dict,
-                      file=sys.stderr)
-                print(e, file=sys.stderr)
-            job_state = None
-            try:
-                job_state = job_dict["jobInfo"]["jobState"]
-                if isinstance(job_state, list):
-                    job_state = ",".join(job_state)
-                job_state = job_state.lower()
-            except Exception as e:  # noqa: BLE001
-                print("Error parsing jobState from:",
-                      job_dict,
-                      file=sys.stderr)
-                print(e, file=sys.stderr)
+            configuration = job_dict.get("configuration") or {}
+            jobscript = configuration.get("jobscript") or {}
+
+            variant = jobscript.get("variantName")
+
+            if variant is not None:
+                variant = str(variant)
+
+            job_info = job_dict.get("jobInfo") or {}
+            job_state = job_info.get("jobState")
+
+            if isinstance(job_state, list):
+                job_state = ",".join(str(state) for state in job_state)
+
+            if job_state is None:
+                job_state = "unknown"
+            else:
+                job_state = str(job_state).lower()
+
+            nodes = job_dict.get("nodes") or {}
+
+            node_hashes = {
+                node["hash"]
+                for node in nodes.values()
+                if isinstance(node, dict) and node.get("hash")
+            }
+
             return Job(
-                int(job_dict["jobId"]),
-                str(job_state),
-                int(job_dict["runNr"]),
-                variant,
-                {n["hash"]
-                 for n in job_dict["nodes"].values()},
+                job_id=int(job_dict["jobId"]),
+                state=job_state,
+                run_number=int(job_dict["runNr"]),
+                variant=variant,
+                node_hashes=node_hashes,
             )
 
         return [parse_job(j) for j in response.json()["data"]]
@@ -570,7 +586,9 @@ class Api:
             projects_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=(5, 30),
         )
+        response.raise_for_status()
         return [Project(p["_id"], p["name"]) for p in response.json()["data"]]
 
     # endregion projects
