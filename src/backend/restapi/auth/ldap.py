@@ -2,6 +2,7 @@ import ldap
 import ldap.dn
 import logging
 from flask import current_app as app
+from shared import httpErrors
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,9 @@ class LDAPConnection(object):
             try:
                 client.simple_bind_s(_get_dn(user), password)
                 return True
+            except (ldap.SERVER_DOWN, ldap.TIMEOUT, ldap.CONNECT_ERROR) as e:
+                logger.error("LDAP server unreachable - %s", e)
+                raise httpErrors.AuthProviderUnavailableError() from e
             except ldap.LDAPError as e:
                 logger.error("Login attempt at LDAP failed for user '%s' - %s",
                              user, e)
