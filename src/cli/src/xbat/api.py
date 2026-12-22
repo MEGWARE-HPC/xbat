@@ -69,12 +69,14 @@ class Configuration:
     config_id: str
     name: str
     shared_projects: list[Project]
+    shared_project_ids: list[str]
 
     def __str__(self) -> str:
-        if len(self.shared_projects) > 0:
-            return f"{self.name} ({', '.join([p.name for p in self.shared_projects])})"
-        else:
-            return self.name
+        if self.shared_projects:
+            names = ", ".join(p.name for p in self.shared_projects)
+            return f"{self.name} ({names})"
+
+        return self.name
 
 
 @dataclass
@@ -530,23 +532,30 @@ class Api:
             headers=headers,
             verify=self.__verify_ssl,
         )
-        response.raise_for_status()
         configurations = response.json()["data"]
         projects = {p.project_id: p for p in self.projects}
 
-        return {
-            c["_id"]:
-            Configuration(
-                c["_id"],
-                c["configuration"]["configurationName"],
-                [
-                    projects[project_id]
-                    for project_id in c["configuration"].get(
-                        "sharedProjects", [])
-                ],
+        result = {}
+
+        for c in configurations:
+            config_data = c.get("configuration") or {}
+            shared_project_ids = list(config_data.get("sharedProjects") or [])
+
+            shared_projects = [
+                projects[project_id] for project_id in shared_project_ids
+                if project_id in projects
+            ]
+
+            config = Configuration(
+                config_id=c["_id"],
+                name=config_data["configurationName"],
+                shared_projects=shared_projects,
+                shared_project_ids=shared_project_ids,
             )
-            for c in configurations
-        }
+
+            result[config.config_id] = config
+
+        return result
 
     # endregion configurations
 
@@ -585,8 +594,9 @@ class Api:
             raise ValueError("Cannot select metric if group is not provided.")
         if not metric and group:
             raise ValueError("Metric must be provided if group is given.")
-        if not node and level != MeasurementLevel.job:
-            raise ValueError('Node must be provided if level is not "job".')
+        # If no node is specified, the API retrieves data from all nodes and groups it by the corresponding level.
+        # if not node and level != MeasurementLevel.job:
+        #     raise ValueError('Node must be provided if level is not "job".')
         if file_format not in ["csv", "json"]:
             raise ValueError("Invalid file format.")
         if file_format == "json" and not metric:
