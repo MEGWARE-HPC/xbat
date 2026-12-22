@@ -410,13 +410,14 @@ class Api:
         )
         response.raise_for_status()
 
-        def parse_job(job_dict: dict[str, Any]) -> Job:
+        def parse_job(job_dict: dict[str, Any], print_errors: bool = False) -> Job:
             variant: str | None = None
             try:
                 variant = str(job_dict["configuration"]["jobscript"]["variantName"])
             except Exception as e:  # noqa: BLE001
-                print("Error parsing variantName from:", job_dict, file=sys.stderr)
-                print(e, file=sys.stderr)
+                if print_errors:
+                    print("Error parsing variantName from:", job_dict, file=sys.stderr)
+                    print(e, file=sys.stderr)
             job_state = None
             try:
                 job_state = job_dict["jobInfo"]["jobState"]
@@ -424,8 +425,9 @@ class Api:
                     job_state = ",".join(job_state)
                 job_state = job_state.lower()
             except Exception as e:  # noqa: BLE001
-                print("Error parsing jobState from:", job_dict, file=sys.stderr)
-                print(e, file=sys.stderr)
+                if print_errors:
+                    print("Error parsing jobState from:", job_dict, file=sys.stderr)
+                    print(e, file=sys.stderr)
             return Job(
                 int(job_dict["jobId"]),
                 str(job_state),
