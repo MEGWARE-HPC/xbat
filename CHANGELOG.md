@@ -32,6 +32,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved CSV/JSON export filenames to follow the existing graph export naming convention (#270)
 - improved benchmark and job refresh management and optimized job resource caching
 - improved xbatd log rotation and retention with timestamped and numbered log files and retention across daemon restarts (#275)
+- migrated the Docs application from Nuxt 3 to Nuxt 4 and updated its Nuxt modules and supporting dependencies
 
 ### Fixed
 
@@ -83,6 +84,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - identity of users is resolved on the host for file access
 - concurrent changes of user records are kept on login
 - stricter validation of imported archives
+- resolved reported npm audit vulnerabilities in the Docs dependency tree
 
 ## v1.3.0 - 2026-05-08
 
