@@ -195,24 +195,39 @@ def build_folder_tree(raw_folders):
 
 
 def collect_folder_ids(folder_id):
-    visited = set()
-    folder_ids = [folder_id]
-    queue = [folder_id]
+    """
+    Collect a folder and all its descendants using batched
+    breadth-first traversal.
 
-    while queue:
-        current_id = queue.pop(0)
+    Each hierarchy level is retrieved with a single database query.
+    """
+
+    folder_ids = [folder_id]
+    visited = {folder_id}
+    frontier = [folder_id]
+
+    while frontier:
         children = db.getMany(
             COLLECTION_NAME,
-            {"folder.parentFolderId": current_id},
+            {"folder.parentFolderId": {
+                "$in": frontier
+            }},
             {"_id": 1},
         )
 
+        next_frontier = []
+
         for child in children:
-            cid = child["_id"]
-            if cid not in visited:
-                visited.add(cid)
-                folder_ids.append(cid)
-                queue.append(cid)
+            child_id = child["_id"]
+
+            if child_id in visited:
+                continue
+
+            visited.add(child_id)
+            folder_ids.append(child_id)
+            next_frontier.append(child_id)
+
+        frontier = next_frontier
 
     return folder_ids
 

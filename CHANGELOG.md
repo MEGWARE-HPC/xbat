@@ -13,6 +13,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - configuration for xbatd can be generated with `./setup.sh generate-xbatd-conf`, with support for custom output paths, overwrite protection and secure file handling (#276)
 - script to export and import all benchmarks
 - xbatd support for el10 (#178) and optimized build process
+- support for duplicating shared configurations, with duplicates being private by default (#224)
 
 ### Changed
 
@@ -33,6 +34,9 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved benchmark and job refresh management and optimized job resource caching
 - improved xbatd log rotation and retention with timestamped and numbered log files and retention across daemon restarts (#275)
 - improved configuration selection in benchmark submission by prioritizing personal configurations and sorting both personal and shared configurations alphabetically
+- improved and unified configuration and folder management permissions across the frontend and backend (#224, #245)
+- improved configuration editor and folder browser interactions, including action availability, dialog messages, and batch operations (#224)
+- improved documentation for configuration management, folder organization, and project sharing
 
 ### Fixed
 
@@ -60,6 +64,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - Ethernet and InfiniBand rates being calculated with the configured instead of the measured time between both counter reads
 - LIKWID bandwidths and data volumes recorded by older xbatd versions being displayed too high after the correction of the unit scaling (#248); they are now corrected when queried
 - improved job processing and Slurm state reconciliation to correctly handle short-lived CLI jobs, requeued jobs, and previously missed job state transitions (#186)
+- managers and admins being unable to delete configurations owned by other users (#245)
 
 ### Security
 

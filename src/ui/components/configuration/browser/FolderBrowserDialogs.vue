@@ -57,8 +57,27 @@
                     item-value="_id"
                     label="Share with Project(s)"
                 />
+                <v-alert
+                    v-if="props.shareProjectsMixed"
+                    type="warning"
+                    variant="tonal"
+                    density="compact"
+                    class="mt-3"
+                >
+                    The selected configurations have different sharing settings.
+                    Applying will replace the sharing settings for all selected
+                    configurations. Leave all projects unselected to remove
+                    sharing.
+                </v-alert>
                 <div class="text-medium-emphasis text-caption mt-2">
-                    Only your own configurations will be updated.
+                    <template v-if="props.isPrivileged">
+                        Managers and admins can update sharing for
+                        configurations owned by any user.
+                    </template>
+
+                    <template v-else>
+                        You can only share configurations you own.
+                    </template>
                 </div>
             </v-card-text>
             <v-card-actions>
@@ -97,7 +116,16 @@
                 </div>
 
                 <div class="text-medium-emphasis text-caption mt-2">
-                    Only your own configurations could be moved.
+                    <template v-if="props.isPrivileged">
+                        Managers and admins can move configurations owned by any
+                        user, but only within the original owner's folder
+                        structure.
+                    </template>
+
+                    <template v-else>
+                        You can only move your own configurations within your
+                        Home folder and its subfolders.
+                    </template>
                 </div>
 
                 <div
@@ -136,7 +164,16 @@
                     Selected configurations will be deleted.
                 </div>
                 <div class="text-medium-emphasis text-caption mt-2">
-                    Only items you own (or manager/admin) will be affected.
+                    <template v-if="props.isPrivileged">
+                        Managers and admins can delete configurations and
+                        folders owned by any user.
+                    </template>
+
+                    <template v-else>
+                        You can delete only configurations and folders you own.
+                        Shared configurations and folders owned by other users
+                        will remain unchanged.
+                    </template>
                 </div>
             </v-card-text>
             <v-card-actions>
@@ -505,7 +542,9 @@ const props = defineProps({
 
     backupScopeItems: { type: Array, default: () => [] },
     conflictStrategyItems: { type: Array, default: () => [] },
-    restoreModeLabel: { type: Function, required: true }
+    restoreModeLabel: { type: Function, required: true },
+    isPrivileged: { type: Boolean, default: false },
+    shareProjectsMixed: { type: Boolean, default: false }
 });
 
 const emit = defineEmits([

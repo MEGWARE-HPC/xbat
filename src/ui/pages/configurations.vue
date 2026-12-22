@@ -1,7 +1,13 @@
 <template>
     <div>
-        <v-container fluid>
-            <div class="page-layout">
+        <v-container fluid :aria-busy="saving">
+            <v-progress-linear
+                v-if="saving"
+                indeterminate
+                color="primary"
+                aria-label="Saving configuration"
+            />
+            <div class="page-layout" :inert="saving">
                 <div class="left">
                     <ConfigurationSidebar
                         :configuration-cache="configurationCache"
@@ -26,6 +32,8 @@
                         v-if="state.currentEdit"
                         ref="editorRef"
                         :form="form"
+                        :can-edit="canEditCurrent"
+                        :can-manage="canManageCurrent"
                         :validity="validity"
                         :current-edit="state.currentEdit"
                         :current-edit-not-yet-saved="currentEditNotYetSaved"
@@ -43,8 +51,6 @@
                         :variable-count="variableCount"
                         :variant-tab="state.variantTab"
                         @update:variantTab="state.variantTab = $event"
-                        :user-level="$authStore.userLevel"
-                        :UserLevelEnum="$authStore.UserLevelEnum"
                         @add-variant="addVariant"
                         @remove-variant="removeVariant"
                         @save="save"
@@ -162,7 +168,11 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
-        <v-dialog v-model="state.showCloseDialog" max-width="520px">
+        <v-dialog
+            v-model="state.showCloseDialog"
+            max-width="520px"
+            :persistent="saving"
+        >
             <v-card>
                 <v-card-title>Close editor</v-card-title>
                 <v-card-text>
@@ -174,19 +184,28 @@
                     <v-btn
                         color="font-light"
                         text
+                        :disabled="saving"
                         @click="state.showCloseDialog = false"
                     >
                         Cancel
                     </v-btn>
 
-                    <v-btn color="danger" text @click="discardAndClose">
+                    <v-btn
+                        color="danger"
+                        text
+                        :disabled="saving"
+                        @click="discardAndClose"
+                    >
                         Discard & Close
                     </v-btn>
 
                     <v-btn
                         color="primary-light"
                         text
+                        :loading="saving"
                         :disabled="
+                            saving ||
+                            !canEditCurrent ||
                             Object.values(validity)
                                 .map((x) => !!x)
                                 .includes(false)
@@ -203,8 +222,12 @@
 
 <script setup>
 import { ref, computed, watch, reactive, nextTick } from "vue";
-import { deepClone } from "~/utils/misc";
 import { v4 as uuidv4 } from "uuid";
+import { deepClone } from "~/utils/misc";
+import {
+    canEditConfiguration,
+    canManageConfiguration
+} from "~/utils/configurationPermissions";
 
 import ConfigurationSidebar from "~/components/configuration/ConfigurationSidebar.vue";
 import ConfigurationEditor from "~/components/configuration/ConfigurationEditor.vue";
@@ -259,11 +282,11 @@ const configurationCache = ref({});
 const form = ref(deepClone(defaultForm));
 const editorRef = ref(null);
 const formBeforeEdit = ref({});
+const saving = ref(false);
 
 const state = reactive({
     variantTab: 0,
     currentEdit: "",
-    previousEdit: "",
     selectedEdit: [],
     action: null,
     actionTarget: null,
@@ -295,8 +318,17 @@ const { data: folderTree, refresh: refreshFolders } = await useAsyncData(
 );
 
 const setConfigurationCache = () => {
+    const documents = deepClone(configurations.value || []);
+    for (const doc of documents) {
+        doc.configuration.sharedProjects ??= [];
+    }
+
     configurationCache.value = Object.fromEntries(
-        deepClone(configurations.value).map((x) => [x._id, x])
+        documents.map((doc) => [doc._id, doc])
+    );
+
+    formBeforeEdit.value = Object.fromEntries(
+        documents.map((doc) => [doc._id, deepClone(doc.configuration)])
     );
 };
 
@@ -330,6 +362,44 @@ const currentEditNotYetSaved = computed(() =>
     (state.currentEdit || "").includes("-")
 );
 
+const currentConfiguration = computed(() =>
+    state.currentEdit
+        ? configurationCache.value[state.currentEdit] || null
+        : null
+);
+
+const permissionContext = computed(() => ({
+    userName: $authStore.user?.user_name || "",
+    userLevel: $authStore.userLevel,
+    UserLevelEnum: $authStore.UserLevelEnum,
+    userProjects: $authStore.user?.projects || []
+}));
+
+const isDemoUser = computed(() => $authStore.user?.user_type === "demo");
+
+const canManageCurrent = computed(() => {
+    if (!state.currentEdit) return false;
+
+    // Newly created configurations belong to the current user.
+    if (currentEditNotYetSaved.value) return true;
+
+    return canManageConfiguration(
+        currentConfiguration.value,
+        permissionContext.value
+    );
+});
+
+const canEditCurrent = computed(() => {
+    if (!state.currentEdit) return false;
+
+    if (currentEditNotYetSaved.value) return true;
+
+    return canEditConfiguration(
+        currentConfiguration.value,
+        permissionContext.value
+    );
+});
+
 watch(
     () => state.selectedEdit,
     (v) => {
@@ -337,27 +407,34 @@ watch(
             state.currentEdit = null;
             return;
         }
-        // v-list always returns array of selected entries even though only one is selectable at a time
+
         const id = v[0];
+        const configuration = configurationCache.value[id]?.configuration;
+
+        if (!configuration) {
+            state.currentEdit = null;
+            return;
+        }
 
         state.currentEdit = id;
-        if (!id || id == state.previousEdit) return;
+        form.value = configuration;
+        form.value.sharedProjects ??= [];
 
-        const c = configurationCache.value[id]?.configuration;
-
-        if (!c) return;
-
-        form.value = c;
-        if (!form.value.sharedProjects) form.value.sharedProjects = [];
         if (!(id in formBeforeEdit.value)) {
             formBeforeEdit.value[id] = deepClone(form.value);
         }
-        state.previousEdit = id;
+
         nextTick(() => {
             editorRef.value?.validateForms?.();
         });
     }
 );
+
+const normalizeVariables = (variables) => {
+    if (!Array.isArray(variables)) return [];
+
+    return variables.filter((variable) => variable?.key?.length);
+};
 
 const normalizeName = (v) => String(v || "").trim();
 
@@ -421,33 +498,39 @@ const getNextCopyConfig = (baseName, folderId) => {
 const addConfig = ({ presetId = "", folderId = "" } = {}) => {
     // generate random uuid as a temporary _id -> will be replaced after insertion to database
     const _id = uuidv4();
+    const sourceDoc = presetId ? configurationCache.value[presetId] : null;
 
-    const newConfig = deepClone(
-        presetId
-            ? configurationCache.value[presetId].configuration
-            : defaultForm
-    );
+    if (presetId && !sourceDoc?.configuration) {
+        $snackbar.show("Configuration not found");
+        return;
+    }
 
-    // TODO add "(copy)" n times when creating n copies
-    const targetFolderId =
-        folderId ||
-        newConfig.folderId ||
-        (myHomeNode.value?.id ? String(myHomeNode.value.id) : "");
+    const newConfig = deepClone(sourceDoc?.configuration || defaultForm);
 
-    const nextName =
-        presetId && presetId in configurationCache.value
-            ? getNextCopyConfig(
-                  configurationCache.value[presetId].configuration
-                      .configurationName,
-                  targetFolderId
-              )
-            : getNextNewConfig(targetFolderId);
+    // Explicit destination takes precedence.
+    // Otherwise, every new configuration or duplicate is created
+    // inside the current user's Home folder.
+    const targetFolderId = String(folderId || myHomeNode.value?.id || "");
+
+    const nextName = sourceDoc
+        ? getNextCopyConfig(
+              sourceDoc.configuration.configurationName,
+              targetFolderId
+          )
+        : getNextNewConfig(targetFolderId);
 
     configurationCache.value[_id] = {
         configuration: {
             ...newConfig,
             folderId: targetFolderId,
-            configurationName: nextName
+            configurationName: nextName,
+
+            // Duplicates are private by default.
+            // Sharing must be explicitly configured afterwards.
+            sharedProjects: []
+        },
+        misc: {
+            owner: $authStore.user.user_name
         }
     };
 
@@ -474,80 +557,122 @@ const resetForm = () => {
 };
 
 const save = async () => {
-    if (!validity.settings || !validity.jobscript) return;
+    if (saving.value) return false;
 
     if ($store.demo) {
         $snackbar.show($store.demoMessage);
-        return;
+        return false;
     }
+
+    if (isDemoUser.value) {
+        $snackbar.show(
+            "Demo users have read-only access. Changes will not be saved."
+        );
+        return false;
+    }
+
+    if (!canEditCurrent.value) {
+        $snackbar.show("You do not have permission to edit this configuration");
+        return false;
+    }
+
+    if (!validity.settings || !validity.jobscript) {
+        return false;
+    }
+
+    const configId = state.currentEdit;
+    const isNew = currentEditNotYetSaved.value;
 
     const targetFolderId = String(
         form.value.folderId || myHomeNode.value?.id || ""
     );
-    const targetName = normalizeName(form.value.configurationName);
 
-    form.value.folderId = targetFolderId;
-    form.value.configurationName = targetName;
+    const targetName = normalizeName(form.value.configurationName);
 
     if (!targetName) {
         $snackbar.show("Configuration name is required");
-        return;
+        return false;
     }
 
     if (
         sibConfigName({
             name: targetName,
             folderId: targetFolderId,
-            excludeId: state.currentEdit
+            excludeId: configId
         })
     ) {
         $snackbar.show(
             "A configuration with the same name already exists in this folder"
         );
-        return;
+        return false;
     }
 
-    let response = {};
+    const existing = (configurations.value || []).find(
+        (doc) => doc._id === configId
+    );
 
-    // post
-    if (!configurations.value.map((x) => x._id).includes(state.currentEdit)) {
-        const payload =
-            configurationCache.value[state.currentEdit].configuration;
-        // filter empty variables (only empty key)
-        payload.variables = payload.variables.filter((x) => x.key.length);
-        response = await $api.configurations.post({
-            configuration: payload
-        });
-        $snackbar.show("Created Configuration");
-    }
-    // put
-    else {
-        const configId = state.currentEdit;
-        const payload = configurations.value.find((x) => x._id === configId);
-        payload.configuration = form.value;
-        if (payload.configuration.variables === undefined)
-            payload.configuration.variables = [];
-        // filter empty variables (only empty key)
-        payload.configuration.variables =
-            payload.configuration.variables.filter((x) => x.key.length);
-        response = await $api.configurations.put(state.currentEdit, payload);
-        $snackbar.show("Configuration Saved");
+    if (!isNew && !existing) {
+        $snackbar.show("Configuration not found");
+        return false;
     }
 
-    await fetchConfigurations();
+    const payload = deepClone(form.value);
 
-    if (currentEditNotYetSaved.value) {
-        state.selectedEdit = [response._id];
+    payload.folderId = targetFolderId;
+    payload.configurationName = targetName;
+    payload.variables = normalizeVariables(payload.variables);
+
+    saving.value = true;
+
+    try {
+        const response = isNew
+            ? await $api.configurations.post({
+                  configuration: payload
+              })
+            : await $api.configurations.put(configId, {
+                  ...existing,
+                  configuration: payload
+              });
+
+        const savedId = String(response._id);
+        const saved = deepClone(response);
+
+        saved.configuration.sharedProjects ??= [];
+
+        if (isNew) {
+            delete configurationCache.value[configId];
+            delete formBeforeEdit.value[configId];
+        }
+
+        configurations.value = [
+            ...(configurations.value || []).filter(
+                (doc) => doc._id !== savedId
+            ),
+            saved
+        ];
+
+        configurationCache.value[savedId] = deepClone(saved);
+
+        formBeforeEdit.value[savedId] = deepClone(saved.configuration);
+
+        if (state.currentEdit === configId) {
+            state.currentEdit = savedId;
+            form.value = configurationCache.value[savedId].configuration;
+
+            if (isNew) {
+                state.selectedEdit = [savedId];
+            }
+        }
+
+        $snackbar.show(isNew ? "Created Configuration" : "Configuration Saved");
+
+        return true;
+    } catch (error) {
+        $snackbar.show("Failed to save configuration");
+        return false;
+    } finally {
+        saving.value = false;
     }
-    nextTick(() => {
-        const saved = configurations.value.find(
-            (x) => x._id === state.currentEdit
-        );
-        if (saved)
-            formBeforeEdit.value[state.currentEdit] = deepClone(
-                saved.configuration
-            );
-    });
 };
 
 const {
@@ -572,10 +697,16 @@ const {
     resetForm
 });
 
+const persistedConfigurationCache = computed(() =>
+    Object.fromEntries(
+        (configurations.value || []).map((doc) => [doc._id, doc])
+    )
+);
+
 const { selectedFolderNode, selectedFolderConfigs, myHomeNode, isManager } =
     useConfigurationFolder({
         folderTree,
-        configurationCache,
+        configurationCache: persistedConfigurationCache,
         selectedFolderId,
         userName: $authStore.user.user_name,
         userProjects: $authStore.user?.projects || [],
@@ -601,16 +732,39 @@ const executeAction = async (action, target) => {
         return;
     }
 
-    if (action == "delete") {
-        delete configurationCache.value[state.currentEdit];
-        if (!currentEditNotYetSaved.value) {
+    if (action === "delete") {
+        const targetDoc = configurationCache.value[target];
+
+        if (!canManageConfiguration(targetDoc, permissionContext.value)) {
+            $snackbar.show(
+                "You do not have permission to delete this configuration"
+            );
+
+            state.showActionDialog = false;
+            return;
+        }
+
+        const isPersisted = (configurations.value || []).some(
+            (doc) => String(doc._id) === String(target)
+        );
+
+        delete configurationCache.value[target];
+
+        if (isPersisted) {
             await $api.configurations.delete(target);
             await fetchConfigurations();
         }
-        if (target == state.currentEdit) state.selectedEdit = [];
+
+        if (String(target) === String(state.currentEdit)) {
+            state.selectedEdit = [];
+        }
+
+        state.showActionDialog = false;
+        $snackbar.show("Deleted configuration");
+        return;
     }
+
     state.showActionDialog = false;
-    $snackbar.show("Deleted configuration");
 };
 
 const removeVariant = (i) => {
