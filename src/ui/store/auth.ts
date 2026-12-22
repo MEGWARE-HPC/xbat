@@ -52,7 +52,8 @@ export const useAuthStore = defineStore("auth", () => {
 
     const token = useCookie<Token | null>("xbat_api", {
         default: () => null,
-        secure: true
+        secure: true,
+        sameSite: "strict"
     });
 
     const accessToken = computed(() => token.value?.access_token || null);

@@ -1,9 +1,9 @@
 import { range } from "~/utils/misc";
 import { colors } from "~/utils/colors";
-import { ArrayUtils } from "~/utils/array";
 import { useGraphBase } from "~/components/graphs/useGraphBase";
 import type { Graph, Trace } from "~/types/graph";
 import type { StoreGraphReturnRoofline } from "~/store/graph";
+import { GIGA } from "~/utils/measurementUnits";
 
 export const useGraphRoofline = () => {
     const { createLayout, createTrace } = useGraphBase();
@@ -20,35 +20,35 @@ export const useGraphRoofline = () => {
         if (!query.node || !(query.node in benchmarks))
             return { traces: [], dataCount: 0 };
 
-        let nodeBenchmarks: Record<string, number> = {};
-        // convert to GLOPS and GBytes/s
+        const nodeBenchmarks: Record<string, number> = {};
+        // Convert FLOPS and bytes/s to decimal giga units.
         Object.entries(benchmarks[query.node]).forEach(([benchmark, value]) => {
-            nodeBenchmarks[benchmark] = benchmark.startsWith("bandwidth")
-                ? value / 1024 / 1024 / 1024
-                : value / 1000 / 1000 / 1000;
+            nodeBenchmarks[benchmark] = value / GIGA;
         });
 
-        // // sort for consistent coloring
-        const visibleFlops = query.plotFlops.sort();
+        // A missing bandwidth peak must not produce an invalid ceiling.
+        if (
+            !Number.isFinite(nodeBenchmarks.bandwidth_mem) ||
+            nodeBenchmarks.bandwidth_mem <= 0
+        )
+            return { traces: [], dataCount: 0 };
+
+        // Only draw selected ceilings with measured, valid peaks.
+        const visibleFlops = query.plotFlops
+            .filter(
+                (name) =>
+                    name.startsWith("peakflops") &&
+                    Number.isFinite(nodeBenchmarks[name]) &&
+                    nodeBenchmarks[name] > 0
+            )
+            .sort();
+        if (!visibleFlops.length) return { traces: [], dataCount: 0 };
         const visibleMemory = ["bandwidth_mem"];
 
-        // // ceiling across all flop-types
         const maxCeiling = Math.max(
-            ...Object.keys(nodeBenchmarks)
-                .filter(
-                    (x) => x.startsWith("peakflops") && visibleFlops.includes(x)
-                )
-                .map((x) => nodeBenchmarks[x])
+            ...visibleFlops.map((name) => nodeBenchmarks[name])
         );
-
-        const maxBandwidth = Math.max(
-            ...Object.keys(nodeBenchmarks)
-                .filter(
-                    (x) =>
-                        x.startsWith("bandwidth") && visibleMemory.includes(x)
-                )
-                .map((x) => nodeBenchmarks[x])
-        );
+        const maxBandwidth = nodeBenchmarks.bandwidth_mem;
 
         // calculate all intersection points of left-most (highest) bandwidth with all flop ceilings
         // required to draw ceiling only after first intersection
@@ -121,31 +121,12 @@ export const useGraphRoofline = () => {
 
     const generateJobMarkers = (storeGraph: StoreGraphReturnRoofline) => {
         const { $graphStore } = useNuxtApp();
-        const queries = storeGraph.generateQueries();
-
-        let measurements: Record<string, Record<string, number[]>> = {};
-        for (const query of queries) {
-            const data = $graphStore.getMeasurements(query);
-            if (!data || !data.traces) continue;
-            for (const entry of data.traces) {
-                if (!(entry.jobId in measurements))
-                    measurements[entry.jobId] = {};
-
-                if (
-                    (entry.metric == "FLOPS" &&
-                        ["SP", "DP"].includes(entry.name)) ||
-                    (entry.metric == "Data Volume" && entry.name == "total")
-                )
-                    measurements[entry.jobId][entry.name] =
-                        entry?.rawValues || entry.values;
-            }
-        }
 
         let traces: Trace[] = [];
 
         const query = storeGraph.query.value;
 
-        let precisions = [];
+        let precisions: ("SP" | "DP")[] = [];
         if (query.plotSP) precisions.push("SP");
         if (query.plotDP) precisions.push("DP");
 
@@ -156,37 +137,28 @@ export const useGraphRoofline = () => {
         let traceCount = 0,
             maxOI = 0;
 
-        for (const [jobId, values] of Object.entries(measurements)) {
+        for (const jobId of query.jobIds) {
+            // operational intensity and performance are calculated by the backend
+            const roofline = $graphStore.getRoofline(jobId);
+            if (!roofline) continue;
+
             for (const precision of precisions) {
-                if (!(precision in values && "total" in values)) continue;
+                const point =
+                    roofline[precision === "SP" ? "sp" : "dp"]?.[query.plotBy];
+                if (!point) continue;
 
-                let avgFlops = 0;
-                let avgDataVolumes = 0;
-                switch (query.plotBy) {
-                    case "peak":
-                        avgFlops = Math.max(...values[precision]);
-                        avgDataVolumes = Math.max(...values.total);
-                        break;
-                    case "average":
-                        avgFlops = ArrayUtils.average(values[precision]);
-                        avgDataVolumes = ArrayUtils.average(values.total);
-                        break;
-                    case "median":
-                        avgFlops = ArrayUtils.median(values[precision]);
-                        avgDataVolumes = ArrayUtils.median(values.total);
-                        break;
-                    default:
-                        break;
-                }
+                const operationIntensity = point.operational_intensity;
+                // The ceilings are the peaks of a single node, therefore plot
+                // the performance of an average node of the job.
+                const performance = point.performance_per_node;
 
-                if (!avgFlops || !avgDataVolumes) continue;
-
-                // GFLOPS
-                avgFlops = avgFlops / 1000 / 1000 / 1000;
-                // GByte
-                avgDataVolumes = avgDataVolumes / 1024 / 1024 / 1024;
-
-                const operationIntensity = avgFlops / avgDataVolumes;
+                if (
+                    !Number.isFinite(operationIntensity) ||
+                    operationIntensity <= 0 ||
+                    !Number.isFinite(performance) ||
+                    performance <= 0
+                )
+                    continue;
                 if (operationIntensity > maxOI) maxOI = operationIntensity;
 
                 const uid = `${jobId}-${precision}`;
@@ -201,7 +173,7 @@ export const useGraphRoofline = () => {
                 traces.push(
                     createTrace({
                         name: metricName,
-                        y: [avgFlops],
+                        y: [performance],
                         x: [operationIntensity],
                         mode: "markers",
                         uid: uid,
@@ -257,8 +229,6 @@ export const useGraphRoofline = () => {
                 layout: defaultLayout
             };
         }
-
-        const queries = storeGraph.generateQueries();
 
         const {
             traces: markers,

@@ -8,11 +8,17 @@
     >
         <template v-slot:[`item.jobInfo.jobState`]="{ item }">
             <v-chip
-                v-if="item.jobInfo && getJobState(item.jobInfo.jobState)"
-                :color="getJobState(item.jobInfo.jobState).color"
+                v-if="item.jobInfo"
+                :color="
+                    getJobState(item.jobInfo.jobState, item.processingFinalized)
+                        .color
+                "
                 size="small"
             >
-                {{ getJobState(item.jobInfo.jobState).value }}
+                {{
+                    getJobState(item.jobInfo.jobState, item.processingFinalized)
+                        .value
+                }}
             </v-chip>
             <v-chip v-else :color="getJobState(['unknown']).color" size="small"
                 >unknown</v-chip

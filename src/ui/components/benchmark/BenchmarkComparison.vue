@@ -38,7 +38,13 @@
                                     }}
                                 </v-icon>
                             </template>
-                            <v-list-item-subtitle v-html="item.raw.subtitle" />
+                            <v-list-item-subtitle>
+                                {{ item.raw.subtitle
+                                }}<span class="font-italic">{{
+                                    item.raw.variant
+                                }}</span>
+                                [iteration {{ item.raw.iteration }}]
+                            </v-list-item-subtitle>
                             <template #append>
                                 <div class="d-flex align-center gap-10">
                                     <JobVariableOverview

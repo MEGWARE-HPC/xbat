@@ -28,9 +28,9 @@ def data_anonymise(collection_db, username):
         'configuration.OUTPUT_DIRECTORY', 'configuration.LOG_DIRECTORY',
         'jobscriptFile', 'jobInfo.command', 'jobInfo.standardError',
         'jobInfo.standardOutput', 'jobInfo.userName',
-        'jobInfo.currentWorkingDirectory', 'standardOutput', 'user_name',
-        'homedirectory', 'misc.owner', 'members', 'user_type', 'uidnumber',
-        'gidnumber', 'last_login'
+        'processingIdentity.userName', 'jobInfo.currentWorkingDirectory',
+        'standardOutput', 'user_name', 'homedirectory', 'misc.owner',
+        'members', 'user_type', 'uidnumber', 'gidnumber', 'last_login'
     ]
 
     collection_db = replace_key_fields(collection_db,
@@ -62,6 +62,9 @@ def save_as_json(path, collection, filter_key, filter_value, anonymise,
                                           {filter_key: filter_value})
             if anonymise:
                 collection_db = data_anonymise(collection_db, username)
+            # credentials are never exported
+            if collection == 'users' and isinstance(collection_db, dict):
+                collection_db.pop("password", None)
             if collection_db:
                 with open(path, "w") as file:
                     json.dump(sanitize_mongo(collection_db), file)
@@ -123,6 +126,9 @@ async def clickhouse_import_csvs(csv_paths, old_jobId, new_jobId):
     if base_cmd is None:
         return False
 
+    # data may only be imported into existing measurement tables
+    known_tables = set(await clickhouse.get_table_names())
+
     def _replace_csv_job_id(csv_file, old_jobId, new_jobId):
         try:
             if old_jobId == new_jobId:
@@ -150,6 +156,11 @@ async def clickhouse_import_csvs(csv_paths, old_jobId, new_jobId):
 
     async def _import_csv_inner(csv_file):
         table_name = csv_file.stem
+
+        if not VALID_TABLE_NAME.match(
+                table_name) or table_name not in known_tables:
+            logger.error("Skipping import into unknown table")
+            return False
 
         # First replace jobId if needed
         replace_success = await asyncio.to_thread(_replace_csv_job_id,
@@ -627,6 +638,13 @@ def _process_item(collection,
         db.replaceOne(collection, lookup_filter, item)
 
 
+VALID_TABLE_NAME = re.compile(r"^[A-Za-z0-9_]{1,128}$")
+VALID_USERNAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$")
+
+IMPORTABLE_COLLECTIONS = ("benchmarks", "jobs", "outputs", "nodes", "users",
+                          "projects", "configurations")
+
+
 def process_collection(collection, data, db, update_collections,
                        is_reassigned_run_nr):
     """
@@ -638,8 +656,46 @@ def process_collection(collection, data, db, update_collections,
     :param update_collections: Whether to update existing items
     :param is_reassigned_run_nr: Whether runNr was reassigned
     """
+    # only collections that are part of an export may be imported
+    if collection not in IMPORTABLE_COLLECTIONS:
+        logger.warning("Skipping import of unsupported collection")
+        return
+
     # Normalize data to list
     items = data if isinstance(data, list) else [data]
+
+    if collection == "users":
+        # accounts are never overwritten and never imported with elevated permissions,
+        # credentials or system identity (resolved on first login instead)
+        update_collections = False
+        sanitized = []
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(
+                    item.get("user_name"), str) or not VALID_USERNAME.match(
+                        item["user_name"]):
+                logger.warning("Skipping import of invalid user")
+                continue
+            user_type = item.get("user_type")
+            sanitized.append({
+                "user_name":
+                item["user_name"],
+                "user_type":
+                user_type if user_type in ("guest", "user",
+                                           "demo") else "user",
+                "password":
+                "",
+                "uidnumber":
+                None,
+                "gidnumber":
+                None,
+                "homedirectory":
+                None,
+                "blocked":
+                bool(item.get("blocked", False)),
+                "last_login":
+                None
+            })
+        items = sanitized
 
     # Determine lookup key based on collection
     lookup_keys = {
@@ -658,6 +714,25 @@ def process_collection(collection, data, db, update_collections,
     for item in items:
         _process_item(collection, item, db, update_collections,
                       is_reassigned_run_nr, lookup_key)
+
+
+def remove_stale_exports(export_path, max_age=3600):
+    """
+    Remove left over export files and folders older than max_age seconds.
+    """
+    if not export_path.is_dir():
+        return
+    threshold = time.time() - max_age
+    for entry in export_path.iterdir():
+        try:
+            if entry.stat().st_mtime > threshold:
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError as e:
+            logger.error("Could not remove stale export '%s' - %s", entry, e)
 
 
 def pigz_compress(input_path, uuid):
@@ -711,7 +786,8 @@ def pigz_decompress(input_path, extract_folder):
     if not input_path.is_file():
         raise FileNotFoundError("The specified file does not exist")
     command = [
-        'tar', '--use-compress-program=pigz', '-xpf',
+        'tar', '--use-compress-program=pigz', '--no-same-owner',
+        '--no-same-permissions', '-xf',
         input_path.as_posix(), '-C',
         extract_folder.as_posix()
     ]
@@ -726,3 +802,9 @@ def pigz_decompress(input_path, extract_folder):
     except Exception as e:
         raise RuntimeError("Error during decompression: " + str(e))
     input_path.unlink()
+
+    # archives must only contain regular files and directories
+    for entry in extract_folder.rglob("*"):
+        if entry.is_symlink() or not (entry.is_dir() or entry.is_file()):
+            shutil.rmtree(extract_folder, ignore_errors=True)
+            raise RuntimeError("Unsupported entry in archive")

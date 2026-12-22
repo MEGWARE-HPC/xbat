@@ -40,9 +40,12 @@
                                     v-bind="props"
                                     :title="item.raw.title"
                                 >
-                                    <v-list-item-subtitle
-                                        v-html="item.raw.subtitle"
-                                    >
+                                    <v-list-item-subtitle>
+                                        {{ item.raw.subtitle
+                                        }}<span class="font-italic">{{
+                                            item.raw.variant
+                                        }}</span>
+                                        [iteration {{ item.raw.iteration }}]
                                     </v-list-item-subtitle>
                                     <template #prepend
                                         ><v-checkbox-btn
@@ -101,7 +104,7 @@
                         <v-select
                             label="Plot Jobs by"
                             v-model="form.plotBy"
-                            :items="['peak', 'median', 'average']"
+                            :items="['peak', 'median', 'average', 'total']"
                             hide-details
                         ></v-select>
                     </div>

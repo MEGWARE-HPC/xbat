@@ -81,9 +81,18 @@ check_prerequisites() {
 
 build_docker_images() {
     log_info "Building docker images..."
-    "$EXECUTOR" build -t xbat_nginx -f ./docker/nginx.dockerfile .
-    "$EXECUTOR" build -t xbat_backend -f ./docker/backend.dockerfile .
-    "$EXECUTOR" build -t xbat_ctld -f ./docker/xbatctld.dockerfile .
+    # Raise the open-file limit for builds: on hosts with many cores, uv's parallel
+    # bytecode compilation can exhaust a low default (EMFILE). Use the host's hard
+    # limit (capped) so rootless podman does not reject the value.
+    local nofile
+    nofile=$(ulimit -Hn)
+    if [[ "$nofile" == "unlimited" || "$nofile" -gt 65535 ]]; then
+        nofile=65535
+    fi
+    local build_opts=(--ulimit "nofile=${nofile}:${nofile}")
+    "$EXECUTOR" build "${build_opts[@]}" -t xbat_nginx -f ./docker/nginx.dockerfile .
+    "$EXECUTOR" build "${build_opts[@]}" -t xbat_backend -f ./docker/backend.dockerfile .
+    "$EXECUTOR" build "${build_opts[@]}" -t xbat_ctld -f ./docker/xbatctld.dockerfile .
 }
 
 prepare_directories() {
@@ -363,14 +372,18 @@ show_help() {
     echo -e "\t$0 migrate down         Rollback last migration"
     echo
     echo "Generate xbatd configuration commands:"
-    echo -e "\t$0 generate-xbatd-conf               Generate config to /etc/xbat/xbatd.conf"
-    echo -e "\t$0 generate-xbatd-conf --stdout      Print config to stdout"
-    echo
-    echo "Examples:"
-    echo -e "\t$0 install --port 8080 --workers 4"
-    echo -e "\t$0 migrate status"
-    echo -e "\t$0 validate"
-    echo -e "\t$0 generate-xbatd-conf --stdout"
+	echo -e "\t$0 generate-xbatd-conf                    Generate config to /etc/xbatd/xbatd.conf"
+	echo -e "\t$0 generate-xbatd-conf --output <path>    Write config to a custom location"
+	echo -e "\t$0 generate-xbatd-conf --stdout           Print config to stdout"
+	echo -e "\t$0 generate-xbatd-conf --force            Overwrite without confirmation"
+	echo -e "\t$0 generate-xbatd-conf --help             Show configuration generation options"
+	echo
+	echo "Examples:"
+	echo -e "\t$0 install --port 8080 --workers 4"
+	echo -e "\t$0 migrate status"
+	echo -e "\t$0 validate"
+	echo -e "\t$0 generate-xbatd-conf --stdout"
+	echo -e "\t$0 generate-xbatd-conf --output /root/xbatd.conf"
 }
 
 #########################################

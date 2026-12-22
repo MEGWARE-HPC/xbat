@@ -77,6 +77,7 @@ export interface Trace {
     interval: number;
     unit: string;
     rawUnit: string;
+    unitScale?: number;
     stacked: boolean;
     table: string;
     variant: string;
@@ -84,7 +85,7 @@ export interface Trace {
     deciles: boolean;
     name: string;
     rawName: string;
-    rawValues: number[];
+    rawValues?: number[];
     legend_group: string;
     values: number[];
     id: string;

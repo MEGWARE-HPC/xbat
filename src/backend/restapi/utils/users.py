@@ -59,6 +59,16 @@ def is_privileged_user(user):
     return user is not None and user.get("user_type") in PRIVILEGED_USER_TYPES
 
 
+def require_privileged_user():
+    """
+    Returns the requesting user if it is a manager or admin, raises otherwise.
+    """
+    user = get_user_from_token()
+    if not is_privileged_user(user):
+        raise httpErrors.Forbidden()
+    return user
+
+
 def has_full_read_access(user):
 
     return user is not None and user.get("user_type") in FULL_READ_USER_TYPES

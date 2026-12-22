@@ -1,5 +1,6 @@
 import { stateColors } from "~/utils/colors";
 import { ArrayUtils } from "~/utils/array";
+import { getJobState } from "~/utils/misc";
 
 export const useBenchmarks = ({ slurmJobs, runNr, benchmarks }) => {
     const benchmarksByRunNr = computed(() => {
@@ -44,29 +45,32 @@ export const useBenchmarks = ({ slurmJobs, runNr, benchmarks }) => {
                 running: 0,
                 queued: 0,
                 cancelled: 0,
-                completed: 0
+                completed: 0,
+                timeout: 0,
+                deadline: 0,
+                unknown: 0
             };
 
-            for (const jobId of benchmark.jobIds) {
+            for (const jobId of benchmark.jobIds || []) {
                 if (!(jobId in slurmJobs.value)) continue;
-                // jobState may be an array as jobs can have multiple concurrent states
                 const jobStates = slurmJobs.value[jobId].jobState;
-                switch (true) {
-                    case jobStates.includes("FAILED"):
-                        stateCounter.failed += 1;
-                        break;
-                    case jobStates.includes("CANCELLED"):
-                        stateCounter.cancelled += 1;
-                        break;
-                    case jobStates.includes("RUNNING"):
-                        stateCounter.running += 1;
-                        break;
-                    case jobStates.includes("COMPLETING"):
-                    case jobStates.includes("COMPLETED"):
+                const state = getJobState(jobStates || []).value;
+                switch (state) {
+                    case "done":
                         stateCounter.completed += 1;
                         break;
-                    default:
+                    case "pending":
                         stateCounter.queued += 1;
+                        break;
+                    case "running":
+                    case "failed":
+                    case "cancelled":
+                    case "timeout":
+                    case "deadline":
+                        stateCounter[state] += 1;
+                        break;
+                    default:
+                        stateCounter.unknown += 1;
                 }
             }
 

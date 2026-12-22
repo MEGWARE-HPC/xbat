@@ -10,7 +10,7 @@ if [[ "${1:-}" == "--stdout" ]]; then
 else
     # Ensure the environment file exists
     touch "$ENV_FILE"
-    chmod 644 "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
     : > "$ENV_FILE"  # clear previous content
 fi
 

@@ -44,6 +44,8 @@ class IPAConnection(object):
 
     @classmethod
     def auth_user(cls, user, password):
+        if not user or not password:
+            return False
         client = cls.get_client()
         try:
             client.login(user, password).logout()
@@ -58,6 +60,8 @@ class IPAConnection(object):
     @classmethod
     def get_user(cls, user, password):
         # user must be logged in to query for information
+        if not user or not password:
+            return None
         client = cls.get_client()
         try:
             session = client.login(user, password)

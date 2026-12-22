@@ -2,6 +2,7 @@ import json
 from bson import ObjectId
 import numpy as np
 from datetime import date, datetime
+from decimal import Decimal
 from flask.json.provider import DefaultJSONProvider
 
 
@@ -11,6 +12,8 @@ class CustomEncoder(json.JSONEncoder):
         if isinstance(obj, np.integer):
             return int(obj)
         if isinstance(obj, np.floating):
+            return float(obj)
+        if isinstance(obj, Decimal):
             return float(obj)
         if isinstance(obj, np.ndarray):
             return obj.tolist()

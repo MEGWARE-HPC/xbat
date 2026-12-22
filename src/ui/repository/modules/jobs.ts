@@ -15,6 +15,7 @@ export interface Job {
     identificator: string;
     iteration: number;
     jobId: number;
+    processingFinalized?: boolean;
     jobscriptFile: string;
     userJobscriptFile: string;
     permutationNr: number;
@@ -70,6 +71,7 @@ export interface JobShort {
     };
     iteration: number;
     jobId: number;
+    processingFinalized?: boolean;
     runNr: number;
     variables: Record<string, string>;
     nodes: Record<string, JobNode>;
