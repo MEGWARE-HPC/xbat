@@ -19,6 +19,7 @@
 #include <ctime>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <stdexcept>
 
 #include "CQueue.hpp"
@@ -28,8 +29,8 @@
 /**
  * @brief ClickHouse database writer class
  *
- * Provides functionality to write measurement data from schema-aware queues
- * to ClickHouse database using SQL text format for async inserts.
+ * Writes batched measurement data from schema-aware queues
+ * to ClickHouse using SQL VALUES syntax.
  */
 class ClickHouseWriter
 {
@@ -47,12 +48,10 @@ public:
 
 private:
     /**
-     * @brief Templated function to insert any measurement type using SQL text format.
-     *
-     * Async insertion require SQL text format and are not compatible with ClickHouse's block/column approach.
+     * @brief Insert measurements grouped by table using SQL VALUES syntax.
      *
      * @param client ClickHouse client connection
-     * @param measurements Vector of measurements of any type
+     * @param measurements Vector of measurements of any supported type
      * @param jobId Job identifier
      * @param hostname Node hostname
      */
@@ -73,7 +72,8 @@ private:
             const std::string ts = formatTimestamp(m.ts);
 
             std::ostringstream value;
-            // preserve round-trip precision for floating-point measurements.
+            // Use locale-independent SQL formatting and preserve floating-point precision.
+            value.imbue(std::locale::classic());
             value << std::setprecision(std::numeric_limits<double>::max_digits10);
             value << "(";
 
@@ -211,7 +211,7 @@ private:
     }
 
     /**
-     * @brief Execute SQL query without retry (non-blocking)
+     * @brief Execute a SQL query synchronously without retry.
      *
      * @param client ClickHouse client connection
      * @param query SQL query to execute
