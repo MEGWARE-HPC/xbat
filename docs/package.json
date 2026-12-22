@@ -34,6 +34,12 @@
   "overrides": {
     "@nuxt/content": {
       "zod": "$zod"
+    },
+    "archiver": {
+      "readdir-glob": {
+        ".": "4.0.0",
+        "minimatch": "^11.0.8"
+      }
     }
   }
 }
