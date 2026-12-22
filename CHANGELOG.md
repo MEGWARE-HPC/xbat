@@ -37,6 +37,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved and unified configuration and folder management permissions across the frontend and backend (#224, #245)
 - improved configuration editor and folder browser interactions, including action availability, dialog messages, and batch operations (#224)
 - improved documentation for configuration management, folder organization, and project sharing
+- upgraded ClickHouse from v25.11 to v26.11
 
 ### Fixed
 
@@ -65,6 +66,8 @@ This release contains many breaking changes and improvements. Please refer to th
 - LIKWID bandwidths and data volumes recorded by older xbatd versions being displayed too high after the correction of the unit scaling (#248); they are now corrected when queried
 - improved job processing and Slurm state reconciliation to correctly handle short-lived CLI jobs, requeued jobs, and previously missed job state transitions (#186)
 - managers and admins being unable to delete configurations owned by other users (#245)
+- xbatd timestamps being stored as year 9999 by ClickHouse v26.8 and later, which hid all measurements of finished jobs
+- xbatd storing floating point measurements with only six significant digits
 
 ### Security
 
