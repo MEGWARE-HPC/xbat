@@ -40,6 +40,9 @@
         ".": "4.0.0",
         "minimatch": "^11.0.8"
       }
+    },
+    "@vercel/nft": {
+      "@mapbox/node-pre-gyp": "git+https://github.com/mapbox/node-pre-gyp.git#785b0bd79e216ac13b9895f7f44c0203dae11008"
     }
   }
 }
