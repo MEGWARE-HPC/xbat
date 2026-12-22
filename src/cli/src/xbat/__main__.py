@@ -184,10 +184,8 @@ def login(ci: Annotated[
         )
     if ci and (not user or not password):
         raise ValueError(
-            "When using the option --ci, ",
-            "credential must be provided using environment variables ",
-            "(XBAT_USER, XBAT_PASS)",
-        )
+            "When using the option --ci, credentials must be provided "
+            "using the environment variables XBAT_USER and XBAT_PASS.")
     if not ci and user and password:
         print("[bold blue]Found credentials in environment![/bold blue]")
         try:

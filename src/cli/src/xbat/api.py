@@ -20,12 +20,14 @@ from keyrings.alt.file import PlaintextKeyring  # type: ignore[import-untyped]
 
 
 class AccessTokenError(Exception):
+
     def __init__(self, reason: str, no_credentials: bool = True) -> None:
         super().__init__(reason)
         self.no_credentials = no_credentials
 
 
 class InsufficientPermissionsError(Exception):
+
     def __init__(self, reason: str = "Insufficient permissions") -> None:
         super().__init__(reason)
 
@@ -35,6 +37,7 @@ class MeasurementLevel(str, Enum):
     node = "node"
     socket = "socket"
     numa = "numa"
+    device = "device"
     core = "core"
     thread = "thread"
 
@@ -46,7 +49,9 @@ class MeasurementGroup(str, Enum):
     cpu = "cpu"
     cache = "cache"
     memory = "memory"
+    gpu = "gpu"
     energy = "energy"
+    disk = "disk"
     interconnect = "interconnect"
 
     def __str__(self) -> str:
@@ -96,14 +101,14 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 def _localhost_suppress_security_warning(method: F) -> F:
+
     @wraps(method)
     def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
         host = getattr(self, "_Api__host", None)
         if host == "localhost":
             with warnings.catch_warnings():
                 warnings.simplefilter(
-                    "ignore", urllib3.exceptions.InsecureRequestWarning
-                )
+                    "ignore", urllib3.exceptions.InsecureRequestWarning)
                 return method(self, *args, **kwargs)
         else:
             return method(self, *args, **kwargs)
@@ -112,6 +117,7 @@ def _localhost_suppress_security_warning(method: F) -> F:
 
 
 class Api:
+
     def __init__(
         self,
         instance_label: str,
@@ -158,7 +164,8 @@ class Api:
         return {"accept": mime_type}
 
     @_localhost_suppress_security_warning
-    def authorize(self, user: str, password: str, update_keystore: bool) -> str:
+    def authorize(self, user: str, password: str,
+                  update_keystore: bool) -> str:
         headers = {
             "Content-Type": "application/x-www-form-urlencoded"
         } | self.__headers_accept("application/json")
@@ -180,9 +187,8 @@ class Api:
         access_token = token_response.json()["access_token"]
         if update_keystore:
             try:
-                keyring.set_password(
-                    self.__keyring_system, self.__instance_label, access_token
-                )
+                keyring.set_password(self.__keyring_system,
+                                     self.__instance_label, access_token)
             except NoKeyringError:
                 raise AccessTokenError("Could not store access token.")
         return access_token
@@ -192,9 +198,8 @@ class Api:
         if not access_token:
             # Fall back on keyring
             try:
-                access_token = keyring.get_password(
-                    self.__keyring_system, self.__instance_label
-                )
+                access_token = keyring.get_password(self.__keyring_system,
+                                                    self.__instance_label)
             except NoKeyringError:
                 pass
         if not access_token:
@@ -228,7 +233,8 @@ class Api:
     @_localhost_suppress_security_warning
     def benchmark_runs(self) -> dict[int, BenchmarkRun]:
         benchmark_runs_url = f"{self.__api_url}/benchmarks"
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             benchmark_runs_url,
             headers=headers,
@@ -237,16 +243,14 @@ class Api:
         response.raise_for_status()
         runs = response.json()["data"]
         return {
-            r["runNr"]: BenchmarkRun(
+            r["runNr"]:
+            BenchmarkRun(
                 r["runNr"],
                 r["name"],
                 r["issuer"],
                 r["configuration"]["_id"] if r.get("configuration") else None,
-                (
-                    r["configuration"]["configuration"]["configurationName"]
-                    if r.get("configuration")
-                    else None
-                ),
+                (r["configuration"]["configuration"]["configurationName"]
+                 if r.get("configuration") else None),
                 r["state"],
                 r["jobIds"],
             )
@@ -262,11 +266,11 @@ class Api:
         progress_callback: Callable[[float], None] | None = None,
     ) -> Path:
         export_url = f"{self.__api_url}/benchmarks/export"
-        headers = (
-            {"Content-Type": "application/json"}
-            | self.__headers_accept("application/octet-stream")
-            | self.__headers_auth
-        )
+        headers = ({
+            "Content-Type": "application/json"
+        }
+                   | self.__headers_accept("application/octet-stream")
+                   | self.__headers_auth)
         payload = {
             "runNrs": run_ids,
             "anonymise": anonymise,
@@ -281,8 +285,7 @@ class Api:
         if response.status_code == http.HTTPStatus.FORBIDDEN:
             raise InsufficientPermissionsError(
                 "You don't have permission to export benchmarks.\n"
-                "(Only managers and administrators can export benchmarks.)"
-            )
+                "(Only managers and administrators can export benchmarks.)")
         if response.status_code == http.HTTPStatus.NO_CONTENT:
             raise FileNotFoundError("No benchmark data available for export.")
         response.raise_for_status()
@@ -331,8 +334,7 @@ class Api:
         except Exception:  # noqa: BLE001
             raise RuntimeError(
                 "Benchmark was started, but could not determine the run number."
-                + " (Check the web UI!)"
-            )
+                + " (Check the web UI!)")
 
     @_localhost_suppress_security_warning
     def update_run(
@@ -402,7 +404,8 @@ class Api:
                 if i > 0:
                     jobs_url += ","
                 jobs_url += str(job)
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             jobs_url,
             headers=headers,
@@ -413,9 +416,12 @@ class Api:
         def parse_job(job_dict: dict[str, Any]) -> Job:
             variant: str | None = None
             try:
-                variant = str(job_dict["configuration"]["jobscript"]["variantName"])
+                variant = str(
+                    job_dict["configuration"]["jobscript"]["variantName"])
             except Exception as e:  # noqa: BLE001
-                print("Error parsing variantName from:", job_dict, file=sys.stderr)
+                print("Error parsing variantName from:",
+                      job_dict,
+                      file=sys.stderr)
                 print(e, file=sys.stderr)
             job_state = None
             try:
@@ -424,14 +430,17 @@ class Api:
                     job_state = ",".join(job_state)
                 job_state = job_state.lower()
             except Exception as e:  # noqa: BLE001
-                print("Error parsing jobState from:", job_dict, file=sys.stderr)
+                print("Error parsing jobState from:",
+                      job_dict,
+                      file=sys.stderr)
                 print(e, file=sys.stderr)
             return Job(
                 int(job_dict["jobId"]),
                 str(job_state),
                 int(job_dict["runNr"]),
                 variant,
-                {n["hash"] for n in job_dict["nodes"].values()},
+                {n["hash"]
+                 for n in job_dict["nodes"].values()},
             )
 
         return [parse_job(j) for j in response.json()["data"]]
@@ -439,7 +448,8 @@ class Api:
     @_localhost_suppress_security_warning
     def get_job_output(self, job_id: int) -> tuple[str, str]:
         jobs_url = f"{self.__api_url}/jobs/{job_id}/output"
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             jobs_url,
             headers=headers,
@@ -452,7 +462,8 @@ class Api:
     @_localhost_suppress_security_warning
     def get_job_metrics(self, job_id: int) -> dict[str, list[str]]:
         jobs_url = f"{self.__api_url}/metrics?jobIds={job_id}"
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             jobs_url,
             headers=headers,
@@ -467,7 +478,8 @@ class Api:
     @_localhost_suppress_security_warning
     def get_job_roofline(self, job_ids: list[int]) -> dict[str, dict]:
         roofline_model_data_url = f"{self.__api_url}/metrics/roofline?jobIds={','.join([str(i) for i in job_ids])}"
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             roofline_model_data_url,
             headers=headers,
@@ -494,7 +506,8 @@ class Api:
     @_localhost_suppress_security_warning
     def nodes(self) -> dict[str, dict]:
         nodes_url = f"{self.__api_url}/nodes"
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             nodes_url,
             headers=headers,
@@ -510,7 +523,8 @@ class Api:
     @_localhost_suppress_security_warning
     def configurations(self) -> dict[str, Configuration]:
         configurations_url = f"{self.__api_url}/configurations"
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             configurations_url,
             headers=headers,
@@ -521,12 +535,14 @@ class Api:
         projects = {p.project_id: p for p in self.projects}
 
         return {
-            c["_id"]: Configuration(
+            c["_id"]:
+            Configuration(
                 c["_id"],
                 c["configuration"]["configurationName"],
                 [
                     projects[project_id]
-                    for project_id in c["configuration"].get("sharedProjects", [])
+                    for project_id in c["configuration"].get(
+                        "sharedProjects", [])
                 ],
             )
             for c in configurations
@@ -539,7 +555,8 @@ class Api:
     @_localhost_suppress_security_warning
     def projects(self) -> list[Project]:
         projects_url = f"{self.__api_url}/projects"
-        headers = self.__headers_accept("application/json") | self.__headers_auth
+        headers = self.__headers_accept(
+            "application/json") | self.__headers_auth
         response = requests.get(
             projects_url,
             headers=headers,
@@ -573,7 +590,8 @@ class Api:
         if file_format not in ["csv", "json"]:
             raise ValueError("Invalid file format.")
         if file_format == "json" and not metric:
-            raise ValueError('Single metric must be provided if file format is "json".')
+            raise ValueError(
+                'Single metric must be provided if file format is "json".')
         params: dict[str, Any] = {"level": level}
         if group:
             params["group"] = group
@@ -584,7 +602,8 @@ class Api:
         for k, v in params.items():
             params[k] = str(v)
         measurement_url = f"{self.__api_url}/measurements/{job_id}/{file_format}"
-        headers = self.__headers_accept(f"text/{file_format}") | self.__headers_auth
+        headers = self.__headers_accept(
+            f"text/{file_format}") | self.__headers_auth
         response = requests.get(
             measurement_url,
             headers=headers,
