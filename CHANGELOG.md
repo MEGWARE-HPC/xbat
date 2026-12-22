@@ -65,6 +65,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - LIKWID bandwidths and data volumes recorded by older xbatd versions being displayed too high after the correction of the unit scaling (#248); they are now corrected when queried
 - improved job processing and Slurm state reconciliation to correctly handle short-lived CLI jobs, requeued jobs, and previously missed job state transitions (#186)
 - managers and admins being unable to delete configurations owned by other users (#245)
+- improved Docs navigation state handling to keep the active section expanded and the current page highlighted
 
 ### Security
 

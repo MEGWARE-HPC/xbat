@@ -36,7 +36,7 @@
                 </div>
                 <v-list
                     v-model:selected="selectedEntry"
-                    :opened="openedGroups"
+                    v-model:opened="openedGroups"
                     color="primary-light"
                     class="navigation mt-4"
                     mandatory
@@ -231,12 +231,41 @@ const items = computed<ContentNavigationItem | null>(() => {
     return (hit as any) || root;
 });
 
-const openedGroups = computed(() => {
-    if (!items.value?.children) return [];
-    const m = route.path.match(/^\/docs\/([^/]+)\//);
-    const seg = m?.[1];
-    if (!seg) return [];
-    return [`/docs/${seg}`];
+const manuallyOpenedGroups = ref<string[]>([]);
+
+const availableGroupPaths = computed(() =>
+    (items.value?.children ?? [])
+        .filter((item) => item.children?.length)
+        .map((item) => item.path)
+);
+
+const activeGroupPath = computed(
+    () =>
+        items.value?.children?.find((item) =>
+            item.children?.some((entry) => entry.path === route.path)
+        )?.path
+);
+
+const openedGroups = computed<string[]>({
+    get() {
+        const availablePaths = new Set(availableGroupPaths.value);
+
+        return [
+            ...new Set([
+                ...manuallyOpenedGroups.value.filter((path) =>
+                    availablePaths.has(path)
+                ),
+                ...(activeGroupPath.value ? [activeGroupPath.value] : [])
+            ])
+        ];
+    },
+    set(opened) {
+        const availablePaths = new Set(availableGroupPaths.value);
+
+        manuallyOpenedGroups.value = opened.filter(
+            (path) => availablePaths.has(path) && path !== activeGroupPath.value
+        );
+    }
 });
 
 const selectedEntry = ref<string[]>([]);
