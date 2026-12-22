@@ -33,12 +33,16 @@ from .api import (
     MeasurementLevel,
 )
 
-os.environ["MPLBACKEND"] = "WebAgg"  # Seems to be required when plotting from uv.
+os.environ[
+    "MPLBACKEND"] = "WebAgg"  # Seems to be required when plotting from uv.
 from . import plot
 
 
 def warn(*args: Any, category: str = "Warning", **kwargs: Any) -> None:
-    print(f"[bold yellow]{category}:[/bold yellow]", *args, **kwargs, file=sys.stderr)
+    print(f"[bold yellow]{category}:[/bold yellow]",
+          *args,
+          **kwargs,
+          file=sys.stderr)
 
 
 class App(typer.Typer):
@@ -76,20 +80,14 @@ class App(typer.Typer):
         return result.exited, result.stdout.strip(), result.stderr.strip()
 
     def check_command_exits(self, command: str) -> bool:
-        return (
-            os.EX_OK == self.exec_cmd(f"command -v {command}")[0]
-            or
-            # Try again for Windows CMD
-            os.EX_OK == self.exec_cmd(f"where {command}")[0]
-        )
+        return (os.EX_OK == self.exec_cmd(f"command -v {command}")[0] or
+                # Try again for Windows CMD
+                os.EX_OK == self.exec_cmd(f"where {command}")[0])
 
     def check_file_exists(self, path: Path | str) -> bool:
-        return (
-            os.EX_OK == self.exec_cmd(f"ls {path}")[0]
-            or
-            # Try again for Windows CMD
-            os.EX_OK == self.exec_cmd(f"dir {path}")[0]
-        )
+        return (os.EX_OK == self.exec_cmd(f"ls {path}")[0] or
+                # Try again for Windows CMD
+                os.EX_OK == self.exec_cmd(f"dir {path}")[0])
 
 
 app = App(
@@ -115,14 +113,15 @@ def main(
             help="Local port being forwarded. (Otherwise, use remote port.)",
         ),
     ] = None,
-    base_url: Annotated[
-        str, typer.Option(envvar="XBAT_BASE_URL")
-    ] = "https://demo.xbat.dev",
-    api_version: Annotated[str, typer.Option(envvar="XBAT_API_VERSION")] = "v1",
+    base_url: Annotated[str, typer.Option(
+        envvar="XBAT_BASE_URL")] = "https://demo.xbat.dev",
+    api_version: Annotated[str,
+                           typer.Option(envvar="XBAT_API_VERSION")] = "v1",
     # Just for documentation in help
     access_token: Annotated[
         str | None,
-        typer.Option(envvar="XBAT_ACCESS_TOKEN", help="Alternative to using keyring."),
+        typer.Option(envvar="XBAT_ACCESS_TOKEN",
+                     help="Alternative to using keyring."),
     ] = None,
 ):
     app.base_url = base_url
@@ -137,17 +136,17 @@ def main(
         app.connection = Connection(ssh_forwarding_target)
         remote_host = app.connection.run("hostname", hide=True).stdout.strip()
         app.forward_ctx = contextlib.ExitStack()
-        forward = app.connection.forward_local(
-            app.local_port, remote_port=remote_port, remote_host=remote_host
-        )
+        forward = app.connection.forward_local(app.local_port,
+                                               remote_port=remote_port,
+                                               remote_host=remote_host)
         app.forward_ctx.enter_context(forward)
         app.instance_label += (
-            f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})"
-        )
+            f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})")
     app.api = Api(app.instance_label, app.base_url, api_version)
 
 
 def handle_errors(func: Callable) -> Callable:
+
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
@@ -171,14 +170,11 @@ def handle_errors(func: Callable) -> Callable:
 
 @app.command(help="Update the xbat API access token.")
 @handle_errors
-def login(
-    ci: Annotated[
-        bool,
-        typer.Option(
-            "--ci", help="Use non-interactive mode (CI) and output token only."
-        ),
-    ] = False,
-):
+def login(ci: Annotated[
+    bool,
+    typer.Option("--ci",
+                 help="Use non-interactive mode (CI) and output token only."),
+] = False, ):
     access_token: str | None = None
     user = os.getenv("XBAT_USER")
     password = os.getenv("XBAT_PASS")
@@ -200,7 +196,8 @@ def login(
             raise AccessTokenError("Implicit credentials were invalid")
     if not access_token:
         user = user if ci else typer.prompt("User", default=user)
-        password = password if ci else typer.prompt("Password", hide_input=True)
+        password = password if ci else typer.prompt("Password",
+                                                    hide_input=True)
         assert user, "User was None"
         assert password, "Password was None"
         access_token = app.api.authorize(user, password, not ci)
@@ -216,7 +213,9 @@ def validate_access_token() -> None:
 
 
 def require_valid_access_token() -> Callable:
+
     def decorator(func: Callable) -> Callable:
+
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             validate_access_token()
@@ -233,17 +232,19 @@ def require_valid_access_token() -> Callable:
 def ls(
     filter_config: Annotated[
         str | None,
-        typer.Option("--config", "-c", help="Filter benchmark runs by config name."),
+        typer.
+        Option("--config", "-c", help="Filter benchmark runs by config name."),
     ] = None,
     filter_issuer: Annotated[
         str | None,
-        typer.Option("--issuer", "-i", help="Filter benchmark runs by issuer."),
+        typer.Option("--issuer", "-i", help="Filter benchmark runs by issuer."
+                     ),
     ] = None,
     list_jobs: Annotated[
         bool,
-        typer.Option(
-            "--jobs", "-j", help="list individual jobs instead of benchmark runs."
-        ),
+        typer.Option("--jobs",
+                     "-j",
+                     help="list individual jobs instead of benchmark runs."),
     ] = False,
     filter_variant: Annotated[
         str | None,
@@ -251,9 +252,9 @@ def ls(
     ] = None,
     no_header: Annotated[
         bool,
-        typer.Option(
-            "--no-header", "-H", help="Do not print the header for the output table."
-        ),
+        typer.Option("--no-header",
+                     "-H",
+                     help="Do not print the header for the output table."),
     ] = False,
 ):
     runs = list(app.api.benchmark_runs.values())
@@ -266,7 +267,8 @@ def ls(
         if run.config_id:
             return (
                 run.config_id,
-                "N/A" if run.config_id not in configs else str(configs[run.config_id]),
+                "N/A" if run.config_id not in configs else str(
+                    configs[run.config_id]),
             )
         else:
             return ("N/A", "N/A")
@@ -295,8 +297,7 @@ def ls(
         table.add_column(column)
     for run in runs:
         values: list[str] = [
-            str(v)
-            for v in [
+            str(v) for v in [
                 run.run_number,
                 run.name,
                 *get_config(run),
@@ -319,12 +320,13 @@ def ls(
 @handle_errors
 @require_valid_access_token()
 def rm(
-    runs: Annotated[
-        list[int], typer.Argument(help="The numbers of the benchmark runs to delete.")
-    ],
+    runs: Annotated[list[int],
+                    typer.Argument(
+                        help="The numbers of the benchmark runs to delete.")],
     quiet: Annotated[
         bool,
-        typer.Option("--quiet", "-q", help="Do not output and continue on failure."),
+        typer.
+        Option("--quiet", "-q", help="Do not output and continue on failure."),
     ] = False,
 ):
     for run in runs:
@@ -338,9 +340,7 @@ def rm(
 @app.command(help="Show the output and error of a job.")
 @handle_errors
 @require_valid_access_token()
-def log(
-    job: Annotated[int, typer.Argument(help="ID of the finished job.")],
-):
+def log(job: Annotated[int, typer.Argument(help="ID of the finished job.")], ):
     stdout, stderr = app.api.get_job_output(job)
     if not stdout and not stderr:
         raise FileNotFoundError(f"No output or error found for job {job}.")
@@ -348,9 +348,8 @@ def log(
         Console(highlight=False).print(stdout)
         sys.stdout.flush()
     if stderr:
-        Console(highlight=False, stderr=True).print(
-            typer.style(stderr, fg=typer.colors.RED)
-        )
+        Console(highlight=False,
+                stderr=True).print(typer.style(stderr, fg=typer.colors.RED))
         sys.stderr.flush()
 
 
@@ -359,31 +358,34 @@ def log(
 @require_valid_access_token()
 def pull(
     job_id: Annotated[
-        int | None, typer.Option("--job-id", "-j", help="ID of a finished job.")
-    ] = None,
+        int | None,
+        typer.Option("--job-id", "-j", help="ID of a finished job.")] = None,
     output_path: Annotated[
         Path | None,
-        typer.Option("--output-path", "-o", help="Path to output folder/file."),
+        typer.Option("--output-path", "-o", help="Path to output folder/file."
+                     ),
     ] = None,
     group: Annotated[
         MeasurementGroup | None,
         typer.Option("--group", "-g", help="Measurement group."),
     ] = None,
     metric: Annotated[
-        str | None, typer.Option("--metric", "-m", help="Measurement metric.")
-    ] = None,
-    level: Annotated[
-        MeasurementLevel, typer.Option("--level", "-l", help="Measurement level.")
-    ] = MeasurementLevel.job,
+        str | None,
+        typer.Option("--metric", "-m", help="Measurement metric.")] = None,
+    level: Annotated[MeasurementLevel,
+                     typer.Option("--level", "-l", help="Measurement level."
+                                  )] = MeasurementLevel.job,
     node: Annotated[
-        str | None, typer.Option("--node", "-n", help="Node of measurements.")
-    ] = None,
+        str | None,
+        typer.Option("--node", "-n", help="Node of measurements.")] = None,
     as_json: Annotated[
-        bool, typer.Option("--json", help="Output as JSON instead of CSV.")
-    ] = False,
+        bool,
+        typer.Option("--json", help="Output as JSON instead of CSV.")] = False,
     verbose: Annotated[
-        bool, typer.Option("--verbose", "-v", help="Do not output status and result.")
-    ] = False,
+        bool,
+        typer.
+        Option("--verbose", "-v", help="Do not output status and result."
+               )] = False,
 ):
     if output_path is None:
         output_path = Path().absolute()
@@ -406,7 +408,10 @@ def pull(
             jobs[job.job_id] = label
         job_id = questionary.select(
             "Select a job ID:",
-            choices=[{"name": f"{k} {v}", "value": k} for k, v in jobs.items()],
+            choices=[{
+                "name": f"{k} {v}",
+                "value": k
+            } for k, v in jobs.items()],
         ).ask()
         if not job_id:
             raise typer.Abort()
@@ -414,15 +419,11 @@ def pull(
         metric_fmtd = str(metric)
         if metric:
             metric_fmtd = "".join(
-                [m[0].upper() + m[1:].lower() for m in metric.split()]
-            )
+                [m[0].upper() + m[1:].lower() for m in metric.split()])
         output_path = output_path / (
-            f"xbat_job-{job_id}_group-{group}"
-            + (f"_metric-{metric_fmtd}" if metric else "")
-            + f"_level-{level}"
-            + (f"_node-{node}" if node else "")
-            + f".{file_format}"
-        )
+            f"xbat_job-{job_id}_group-{group}" +
+            (f"_metric-{metric_fmtd}" if metric else "") + f"_level-{level}" +
+            (f"_node-{node}" if node else "") + f".{file_format}")
         print(f"[italic white]Saving output to {output_path}[/italic white]")
     if output_path.suffix.lower() != f".{file_format}":
         print(
@@ -430,7 +431,8 @@ def pull(
         )
     if metric:
         available_metrics = {
-            MeasurementGroup(k): v for k, v in app.api.get_job_metrics(job_id).items()
+            MeasurementGroup(k): v
+            for k, v in app.api.get_job_metrics(job_id).items()
         }
         # Try to infer the group
         if not group:
@@ -471,11 +473,12 @@ def roofline(
         typer.Argument(help="ID(s) of finished jobs"),
     ],
     as_json: Annotated[
-        bool, typer.Option("--json", help="Output as JSON instead of CSV.")
-    ] = False,
+        bool,
+        typer.Option("--json", help="Output as JSON instead of CSV.")] = False,
 ):
     job_id_node_hashes = {
-        j.job_id: j.node_hashes for j in app.api.get_jobs(job_ids=job_ids)
+        j.job_id: j.node_hashes
+        for j in app.api.get_jobs(job_ids=job_ids)
     }
     node_hashes = set.union(*job_id_node_hashes.values())
     node_hash_benchmarks = {
@@ -497,7 +500,8 @@ def roofline(
         print(json.dumps(output_json_data, indent=3))
     else:
 
-        def flatten_metrics(data: dict[str, Any], prefix: str | None = None) -> dict:
+        def flatten_metrics(data: dict[str, Any],
+                            prefix: str | None = None) -> dict:
             metrics: dict[str, float] = {}
             for k, v in data.items():
                 full_k = f"{prefix}__{k}" if prefix else k
@@ -508,23 +512,24 @@ def roofline(
                     metrics[full_k] = v
             return metrics
 
-        def dict_to_csv_data(
-            data_row: dict, data_csv: dict, index_key: str, index_value: Any
-        ):
+        def dict_to_csv_data(data_row: dict, data_csv: dict, index_key: str,
+                             index_value: Any):
             data_row[index_key] = index_value
             for k in data_csv:
                 if k not in data_row:
                     data_row[k] = None  # Ensure row has all columns
             for k, v in data_row.items():
                 if k not in data_csv:
-                    data_csv[k] = [None] * len(data_csv[index_key])  # Fill new key
+                    data_csv[k] = [None] * len(
+                        data_csv[index_key])  # Fill new key
                 data_csv[k].append(v)
 
         output_csv_data: dict = {
             "node_hash": [],
         }
         for node_hash, benchmarks in node_hash_benchmarks.items():
-            dict_to_csv_data(benchmarks, output_csv_data, "node_hash", node_hash)
+            dict_to_csv_data(benchmarks, output_csv_data, "node_hash",
+                             node_hash)
         print(pd.DataFrame(output_csv_data).to_csv(index=False))
         output_csv_data = {
             "job_id": [],
@@ -533,8 +538,8 @@ def roofline(
         for job_id, job_data in roofline_model_data.items():
             row_data = flatten_metrics(job_data)
             row_data["node_hashes"] = (
-                "[" + ",".join(f"'{h}'" for h in job_id_node_hashes[int(job_id)]) + "]"
-            )
+                "[" + ",".join(f"'{h}'"
+                               for h in job_id_node_hashes[int(job_id)]) + "]")
             dict_to_csv_data(row_data, output_csv_data, "job_id", job_id)
         print(pd.DataFrame(output_csv_data).to_csv(index=False))
 
@@ -549,7 +554,8 @@ def plot_metric(
     input_paths: Annotated[
         list[Path],
         typer.Argument(
-            help="Downloaded JSON input file(s) containing traces for the same metric.",
+            help=
+            "Downloaded JSON input file(s) containing traces for the same metric.",
             exists=True,
             file_okay=True,
             dir_okay=False,
@@ -561,7 +567,8 @@ def plot_metric(
         typer.Option(
             "--table",
             "-t",
-            help="The database table of the trace to plot. (Required if file contains multiple traces.)",
+            help=
+            "The database table of the trace to plot. (Required if file contains multiple traces.)",
         ),
     ] = None,
     output_path: Annotated[
@@ -574,7 +581,8 @@ def plot_metric(
     ] = None,
     figure_scale: Annotated[
         float,
-        typer.Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
+        typer.
+        Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
     ] = 1,
     labels_path: Annotated[
         Path | None,
@@ -597,8 +605,7 @@ def plot_metric(
     if labels_path is not None:
         df = pd.read_csv(labels_path)
         assert "job" in df.columns and "label" in df.columns, (
-            f"Expected columns job and label in {labels_path}."
-        )
+            f"Expected columns job and label in {labels_path}.")
         job_labels = dict(zip(df["job"].astype(str), df["label"].astype(str)))
 
     plot.metric(
@@ -671,7 +678,8 @@ def plot_roofline_model(
     ] = None,
     figure_scale: Annotated[
         float,
-        typer.Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
+        typer.
+        Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
     ] = 1,
     plot_cache_bandwidth: Annotated[
         bool,
@@ -710,8 +718,7 @@ def plot_roofline_model(
     if labels_path is not None:
         df = pd.read_csv(labels_path)
         assert "job" in df.columns and "label" in df.columns, (
-            f"Expected columns job and label in {labels_path}."
-        )
+            f"Expected columns job and label in {labels_path}.")
         job_labels = dict(zip(df["job"].astype(str), df["label"].astype(str)))
 
     plot.roofline_model(
@@ -748,7 +755,8 @@ def __start_job_script(
             f"No sbatch executable found. (Is Slurm installed on {app.exec_cmd('hostname')[1]}?)"
         )
     if not app.check_file_exists(job_script_path):
-        raise RuntimeError(f"No job script found at this path: {job_script_path}")
+        raise RuntimeError(
+            f"No job script found at this path: {job_script_path}")
     sbatch_args = [
         "sbatch",
         "--constraint=xbat",
@@ -769,8 +777,7 @@ def __start_job_script(
         runs: list[BenchmarkRun] = []
         while len(runs) == 0:
             runs = [
-                r
-                for r in app.api.benchmark_runs.values()
+                r for r in app.api.benchmark_runs.values()
                 if int(job_id_str) in r.job_ids
             ]
             try:
@@ -795,7 +802,10 @@ def __start_config(
     if config_id is None:
         config_id = questionary.select(
             "Select a configuration:",
-            choices=[{"name": "{k} {v}", "value": k} for k, v in configs.items()],
+            choices=[{
+                "name": f"{k} {v}",
+                "value": k
+            } for k, v in configs.items()],
         ).ask()
         if not config_id:
             raise typer.Abort()
@@ -816,20 +826,17 @@ def __start_config(
     )
 
 
-@app.command(help="Start a benchmark run using a config ID or Slurm job script path.")
+@app.command(
+    help="Start a benchmark run using a config ID or Slurm job script path.")
 @handle_errors
 @require_valid_access_token()
 def start(
     start_type: Annotated[StartType, typer.Argument()] = StartType.config,
     config_id_or_job_script_path: Annotated[
         str | None,
-        typer.Argument(
-            help=(
-                "The config ID"
-                + " or the path to a Slurm script on the cluster"
-                + " to execute as a benchmark run."
-            )
-        ),
+        typer.Argument(help=("The config ID" +
+                             " or the path to a Slurm script on the cluster" +
+                             " to execute as a benchmark run.")),
     ] = None,
     name: Annotated[
         str | None,
@@ -852,7 +859,8 @@ def start(
         typer.Option(
             "--share-project",
             "-p",
-            help="Explicitly share the benchmark run with these projects by name.",
+            help=
+            "Explicitly share the benchmark run with these projects by name.",
         ),
     ] = None,
     ci: Annotated[
@@ -881,14 +889,15 @@ def start(
 
     run_number: int | None = None
     if start_type == StartType.config:
-        run_number = __start_config(
-            config_id_or_job_script_path, name, share_projects_ids, share_flag
-        )
+        run_number = __start_config(config_id_or_job_script_path, name,
+                                    share_projects_ids, share_flag)
     elif start_type == StartType.job:
         if config_id_or_job_script_path is None:
             raise ValueError("No path of the job script was provided.")
         if share_flag:
-            warn("No shared projects exist for Slurm job script based benchmark runs")
+            warn(
+                "No shared projects exist for Slurm job script based benchmark runs"
+            )
         run_number = __start_job_script(
             config_id_or_job_script_path,
             name,
@@ -915,16 +924,16 @@ class StopType(str, Enum):
 def stop(
     stop_type: Annotated[StopType, typer.Argument()],
     nos_or_ids: Annotated[
-        list[int], typer.Argument(help="The benchmark run numbers/jobs IDs to stop.")
-    ],
+        list[int],
+        typer.Argument(help="The benchmark run numbers/jobs IDs to stop.")],
     quiet: Annotated[
         bool,
-        typer.Option("--quiet", "-q", help="Do not output and continue on failure."),
+        typer.
+        Option("--quiet", "-q", help="Do not output and continue on failure."),
     ] = False,
 ):
-    cancel_func = (
-        app.api.cancel_run if stop_type == StopType.runs else app.api.cancel_job
-    )
+    cancel_func = (app.api.cancel_run
+                   if stop_type == StopType.runs else app.api.cancel_job)
     for i in nos_or_ids:
         try:
             cancel_func(i)
@@ -938,14 +947,16 @@ def stop(
 @handle_errors
 @require_valid_access_token()
 def export(
-    runs: Annotated[list[int], typer.Argument(help="IDs of benchmark runs to export.")],
+    runs: Annotated[list[int],
+                    typer.Argument(help="IDs of benchmark runs to export.")],
     output_path: Annotated[Path, typer.Argument(help="CSV output path.")],
     anonymise: Annotated[
-        bool, typer.Option("--anonymise", "-a", help="Anonymise data on export.")
-    ] = False,
+        bool,
+        typer.Option("--anonymise", "-a", help="Anonymise data on export."
+                     )] = False,
     quiet: Annotated[
-        bool, typer.Option("--quiet", "-q", help="Do not show progress.")
-    ] = False,
+        bool,
+        typer.Option("--quiet", "-q", help="Do not show progress.")] = False,
 ):
     if output_path.suffix.lower() != ".tgz":
         print(
@@ -967,11 +978,12 @@ def export(
 @handle_errors
 def gui(
     run: Annotated[
-        int | None, typer.Option("--run", "-r", help="Benchmark run to open.")
-    ] = None,
+        int | None,
+        typer.Option("--run", "-r", help="Benchmark run to open.")] = None,
     job: Annotated[
         int | None,
-        typer.Option("--job", "-j", help="Job for which to open the benchmark run."),
+        typer.
+        Option("--job", "-j", help="Job for which to open the benchmark run."),
     ] = None,
 ):
     url = f"http://localhost:{app.local_port}" if app.connection else app.base_url
@@ -1004,20 +1016,19 @@ def gui(
                 # No GUI environment detected
                 return False
         for browser_name in [
-            None,
-            "firefox",
-            "mozilla",
-            "netscape",
-            "safari",
-            "chrome",
-            "chromium",
-            "opera",
-            "edge",
+                None,
+                "firefox",
+                "mozilla",
+                "netscape",
+                "safari",
+                "chrome",
+                "chromium",
+                "opera",
+                "edge",
         ]:
             try:
-                browser = (
-                    webbrowser.get(browser_name) if browser_name else webbrowser.get()
-                )
+                browser = (webbrowser.get(browser_name)
+                           if browser_name else webbrowser.get())
                 if not isinstance(browser, webbrowser.BackgroundBrowser):
                     return True
             except webbrowser.Error:
