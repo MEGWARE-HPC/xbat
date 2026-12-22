@@ -40,6 +40,7 @@ This release contains many breaking changes and improvements. Please refer to th
 
 ### Fixed
 
+- anonymised benchmark exports now scrub the username from all exported fields (outputs, jobscripts, configurations) and collapse home directories (including those on network shares such as BeeGFS, GPFS or NFS) to `/home/demo`, so exports no longer reveal the cluster's home filesystem layout
 - improved stability for import and export of large benchmarks
 - interval setting for CLI not being applied correctly
 - scaling of peak values for lower levels (#201)

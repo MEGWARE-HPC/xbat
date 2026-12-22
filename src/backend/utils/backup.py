@@ -22,27 +22,123 @@ clickhouse = cdb.ClickHouse()
 EXPORT_IMPORT_CONCURRENCY = 8  # Limit concurrent export/import operations to prevent overwhelming the system
 
 
-def data_anonymise(collection_db, username):
-    target_keys = [
-        'issuer', 'owner', 'configuration.misc.owner',
-        'configuration.OUTPUT_DIRECTORY', 'configuration.LOG_DIRECTORY',
-        'jobscriptFile', 'jobInfo.command', 'jobInfo.standardError',
-        'jobInfo.standardOutput', 'jobInfo.userName',
-        'processingIdentity.userName', 'jobInfo.currentWorkingDirectory',
-        'standardOutput', 'user_name', 'homedirectory', 'misc.owner',
-        'members', 'user_type', 'uidnumber', 'gidnumber', 'last_login'
-    ]
+ANONYMOUS_USER = "demo"
+ANONYMOUS_HOME = "/home/" + ANONYMOUS_USER
 
-    collection_db = replace_key_fields(collection_db,
-                                       target_keys,
-                                       username,
-                                       replaced_value='demo')
+# characters that terminate a path inside free text (whitespace, quotes,
+# shell operators, separators of "key=value" / "host:path" notations, ...)
+_PATH_DELIMITERS = r"\s'\"`:;,=(){}\[\]<>|&$*?!#"
+_PATH_CHAR = rf"[^{_PATH_DELIMITERS}]"
+_PATH_SEGMENT_CHAR = rf"[^{_PATH_DELIMITERS}/]"
 
-    return collection_db
+# path segments that mark a user's home directory, e.g. /home/<user> or
+# /beegfs/home/t/<user>
+_HOME_SEGMENTS = {"home", "homes", "users", "u"}
+# mount points of typical network/parallel filesystems that host home
+# directories, e.g. /nfs/<user> or /gpfs/u/<user>
+_NETWORK_SHARES = {
+    "beegfs", "gpfs", "lustre", "nfs", "cephfs", "ceph", "netapp", "nas",
+    "net", "export", "exports"
+}
+
+# keys whose values are replaced entirely instead of being scrubbed
+_ANONYMISED_KEYS = [
+    'owner', 'configuration.misc.owner', 'misc.owner', 'members', 'user_type',
+    'uidnumber', 'gidnumber', 'last_login'
+]
 
 
-def save_as_json(path, collection, filter_key, filter_value, anonymise,
-                 username, db):
+def _anonymise_user_path(match):
+    """Replace the path up to the user directory matched by the pattern."""
+    parents = match.group(1)
+    segments = [segment.lower() for segment in parents.split("/") if segment]
+    if (not segments or segments[0] in _NETWORK_SHARES
+            or _HOME_SEGMENTS.intersection(segments)):
+        return ANONYMOUS_HOME
+    return f"{parents}/{ANONYMOUS_USER}"
+
+
+def _anonymisation_patterns(username, homedirectory=None):
+    """
+    Build the (pattern, replacement) pairs used to scrub a single string.
+
+    Order matters: paths are collapsed before the plain username is replaced,
+    so that the username can still be used to detect the user's paths.
+    """
+    patterns = []
+    # an absolute path starts at a delimiter (or the start of the string)
+    # and ends at a delimiter, a "/" or the end of the string
+    start = rf"(?<!{_PATH_CHAR})"
+    end = rf"(?!{_PATH_SEGMENT_CHAR})"
+
+    home = (homedirectory or "").rstrip("/")
+    if home.startswith("/") and home.count("/") > 1:
+        # the user's actual home directory, which may not contain the username
+        patterns.append(
+            (re.compile(rf"{start}{re.escape(home)}{end}"), ANONYMOUS_HOME))
+
+    if username:
+        user = re.escape(username)
+        # any absolute path with a segment equal to the username: home
+        # directories (including those on network shares) are collapsed to
+        # /home/demo to hide the cluster's filesystem layout, e.g.
+        # /beegfs/home/t/<user>/abc.log -> /home/demo/abc.log, while other
+        # paths only lose the username, e.g. /scratch/<user>/run ->
+        # /scratch/demo/run (the parts below the user directory are kept)
+        patterns.append((re.compile(
+            rf"{start}((?:/{_PATH_SEGMENT_CHAR}+)*?)/{user}{end}"),
+                         _anonymise_user_path))
+        # every remaining occurrence of the username as a standalone word
+        patterns.append(
+            (re.compile(rf"(?<![A-Za-z0-9]){user}(?![A-Za-z0-9])"),
+             ANONYMOUS_USER))
+
+    return patterns
+
+
+def _scrub(data, patterns):
+    """Recursively apply the anonymisation patterns to all string values."""
+    if isinstance(data, str):
+        for pattern, replacement in patterns:
+            data = pattern.sub(replacement, data)
+        return data
+    if isinstance(data, dict):
+        return {key: _scrub(value, patterns) for key, value in data.items()}
+    if isinstance(data, list):
+        return [_scrub(value, patterns) for value in data]
+    return data
+
+
+def data_anonymise(collection_db, username, homedirectory=None):
+    """
+    Anonymise exported data of a user.
+
+    Every string value (job info, outputs, jobscripts, configurations, ...) is
+    scrubbed: the user's home directory, including home directories on
+    network shares, is collapsed to /home/demo so that the filesystem
+    structure of the cluster is not revealed, and all other occurrences of
+    the username (e.g. in /scratch/<user>) are replaced by "demo". Identity fields (owner, members, uid, gid, ...) are overwritten.
+    """
+    if not collection_db:
+        return collection_db
+
+    collection_db = _scrub(collection_db,
+                           _anonymisation_patterns(username, homedirectory))
+
+    return replace_key_fields(collection_db,
+                              _ANONYMISED_KEYS,
+                              username,
+                              replaced_value=ANONYMOUS_USER)
+
+
+def save_as_json(path,
+                 collection,
+                 filter_key,
+                 filter_value,
+                 anonymise,
+                 username,
+                 db,
+                 homedirectory=None):
     """
     Build a function to save the data results obtained from MongoDB 
     and save it in a json file.
@@ -61,7 +157,8 @@ def save_as_json(path, collection, filter_key, filter_value, anonymise,
                 collection_db = db.getOne(collection,
                                           {filter_key: filter_value})
             if anonymise:
-                collection_db = data_anonymise(collection_db, username)
+                collection_db = data_anonymise(collection_db, username,
+                                               homedirectory)
             # credentials are never exported
             if collection == 'users' and isinstance(collection_db, dict):
                 collection_db.pop("password", None)
@@ -555,6 +652,11 @@ async def save_benchmarks(runNr, anonymise, folder_path, db):
 
         runNr_path = folder_path / str(runNr)
         orig_username = benchmark_db['issuer']
+        orig_homedirectory = None
+        if anonymise:
+            issuer = db.getOne("users", {"user_name": orig_username},
+                               {"homedirectory": True}) or {}
+            orig_homedirectory = issuer.get("homedirectory")
         recreate_folder(runNr_path)
 
         try:
@@ -563,19 +665,21 @@ async def save_benchmarks(runNr, anonymise, folder_path, db):
                 if collection == 'benchmarks':
                     if anonymise:
                         benchmark_db = data_anonymise(benchmark_db,
-                                                      orig_username)
+                                                      orig_username,
+                                                      orig_homedirectory)
                     with open(file_path, "w") as file:
                         json.dump(sanitize_mongo(benchmark_db), file)
                 elif collection == 'jobs':
                     if anonymise:
-                        job_db = data_anonymise(job_db, orig_username)
+                        job_db = data_anonymise(job_db, orig_username,
+                                                orig_homedirectory)
                     with open(file_path, "w") as file:
                         json.dump(sanitize_mongo(job_db), file)
                 else:
                     save_as_json(file_path, collection,
                                  collections[collection]['filter'],
                                  collections[collection]['value'], anonymise,
-                                 orig_username, db)
+                                 orig_username, db, orig_homedirectory)
             for job_id in job_list:
                 await clickhouse_save_as_csv(job_id, runNr_path / "jobs")
         except Exception as e:
