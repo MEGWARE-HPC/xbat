@@ -21,6 +21,7 @@
                     :is-shared-view="isSharedView"
                     :folder-id="folderId"
                     :create-cfg-folder-id="createCfgFolderId"
+                    :can-create-in-current-folder="canCreateInCurrentFolder"
                     @delete="openDelete"
                     @duplicate="duplicateConfig"
                     @rename="openRename"
@@ -110,6 +111,8 @@
             :conflict-strategy-items="conflictStrategyItems"
             :restore-summary="restoreSummary"
             :restore-mode-label="restoreModeLabel"
+            :is-privileged="isPrivileged"
+            :share-projects-mixed="shareProjectsMixed"
             @create-folder="createFolder"
             @rename="applyRename"
             @share="applyShare"
@@ -163,7 +166,6 @@ const {
     hasSelect,
     mixedSelect,
     configById,
-    ownSelectConfigIds,
     cfgFolderIds,
     cfgFolderIdSet,
     moveInvalid,
@@ -176,6 +178,7 @@ const {
     canMove,
     canDelete,
     canCreate,
+    canCreateInCurrentFolder,
     isPrivileged,
     backupScopeItems,
     conflictStrategyItems,
@@ -185,6 +188,7 @@ const {
     isSharedView,
     isSharedRoot,
     isSharedProject,
+    shareProjectsMixed,
     parentId,
     canGoUp,
     folders,
