@@ -9,6 +9,7 @@ import matplotlib.ticker as mticker
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 from rich import print
 
 try:
@@ -32,149 +33,138 @@ def metric(
     job_id_label_mapping: Callable[[str], str] | None = None,
 ) -> Axes:
     if style is None:
-        style = ["default", "grid"]
+        style = ["default", "grid"
+                 ] if "grid" in plt.style.available else ["default"]
+    _validate_plot_options(ax, figsize, figure_scale, dpi)
 
+    series = []
+    measurement_key = None
+    description = ""
+    for path in paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        traces = data.get("traces") or []
+        tables = {trace.get("table") for trace in traces}
+        if table is None and len(tables) > 1:
+            raise ValueError(f"Multiple tables in {path}; specify --table.")
+        selected = [
+            trace for trace in traces
+            if table is None or trace.get("table") == table
+        ]
+        if not selected:
+            print(f"[yellow]No matching traces in {path}[/yellow]",
+                  file=sys.stderr)
+            continue
+        for trace in selected:
+            # Backend chooses a display prefix independently for each export.
+            # Compare canonical values, never differently scaled display values.
+            if "rawUnit" in trace:
+                unit = trace["rawUnit"]
+                if "rawValues" in trace:
+                    values = trace["rawValues"]
+                else:
+                    values = trace.get("values") or []
+                    if "unitScale" not in trace and trace.get("unit",
+                                                              unit) != unit:
+                        raise ValueError(f"Missing unit scale in {path}.")
+                    scale = float(trace.get("unitScale", 1))
+                    if not math.isfinite(scale) or scale <= 0:
+                        raise ValueError(f"Invalid unit scale in {path}.")
+                    values = [None if v is None else v * scale for v in values]
+            else:
+                # Legacy exports: only compare traces with the same unit label.
+                unit = trace.get("unit", "")
+                values = trace.get("values") or []
+            if not values:
+                continue
+            interval = float(trace["interval"])
+            if not math.isfinite(interval) or interval <= 0:
+                raise ValueError(f"Invalid measurement interval in {path}.")
+            key = (
+                trace.get("group"),
+                trace["metric"],
+                trace.get("table"),
+                trace.get("level"),
+                bool(trace.get("deciles")),
+                unit,
+                "rawUnit" in trace,
+            )
+            if measurement_key is None:
+                measurement_key = key
+            elif measurement_key != key:
+                raise ValueError(
+                    "Cannot compare traces with different metrics, tables, "
+                    "levels, decile modes, unit formats or units.")
+            job_id = str(trace["jobId"])
+            variant = trace.get("variant")
+            label = (job_id_label_mapping(job_id) if job_id_label_mapping else
+                     f"Job {job_id}" + (f" ({variant})" if variant else ""))
+            trace_name = trace.get("name")
+            if trace_name and (len(selected) > 1
+                               or trace_name != trace["metric"]):
+                label += f": {trace_name}"
+            if trace.get("node"):
+                label += f" @ {trace['node']}"
+            if iteration_in_label and trace.get("iteration") is not None:
+                label += f" #{trace['iteration']}"
+            series.append(
+                ([i * interval for i in range(len(values))], values, label))
+            if not description:
+                description = trace.get("description") or ""
+                if isinstance(description, list):
+                    description = description[0] if description else ""
+
+    if not series or measurement_key is None:
+        raise ValueError("No matching measurement traces were found.")
+    with plt.style.context(style):
+        if ax is None:
+            fig, ax = plt.subplots(figsize=figsize or (7, 2.5))
+        else:
+            root = ax.get_figure(root=True)
+            if not isinstance(root, Figure):
+                raise ValueError(
+                    "The axes must belong to a matplotlib Figure.")
+            fig = root
+        for x, values, label in series:
+            ax.plot(x, values, label=label)
+        metric_name, unit = measurement_key[1], measurement_key[-2]
+        ax.set_ylabel(metric_name + (f" [{unit}]" if unit else ""))
+        if description:
+            ax.set_title(str(description))
+        ax.set_xlabel("Relative time [s]")
+        ax.legend()
+        fig.set_size_inches(*(dimension * figure_scale
+                              for dimension in fig.get_size_inches()))
+        fig.tight_layout()
+        if output_path:
+            fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
+        if show:
+            plt.show()
+        return ax
+
+
+def _validate_plot_options(
+    ax: Axes | None,
+    figsize: tuple[float, float] | None,
+    figure_scale: float,
+    dpi: float,
+) -> None:
     if not math.isfinite(figure_scale) or figure_scale <= 0:
-        raise ValueError("figure_scale must be a positive finite number.")
-
+        raise ValueError("figure_scale must be positive and finite.")
     if not math.isfinite(dpi) or dpi <= 0:
-        raise ValueError("dpi must be a positive finite number.")
-
+        raise ValueError("dpi must be positive and finite.")
     if ax is not None and figsize is not None:
         raise ValueError(
             'Parameters "ax" and "figsize" are mutually exclusive.')
 
-    if ax is None:
-        if figsize is None:
-            figsize = (7, 2.5)
 
-        fig = plt.figure(figsize=figsize)
-        ax = fig.add_subplot(111)
-    else:
-        fig = ax.figure
-
-    plotted_traces = 0
-
-    with plt.style.context(style):
-        for path in paths:
-            data = json.loads(path.read_text(encoding="utf-8"))
-
-            traces = data.get("traces", [])
-
-            if not traces:
-                print(f"[yellow]Warning![/yellow] "
-                      f"No traces found in {path}")
-                continue
-
-            tables = {
-                trace.get("table")
-                for trace in traces if trace.get("table") is not None
-            }
-
-            if table is None and len(tables) > 1:
-                raise ValueError(
-                    f"File contains multiple traces from different "
-                    f"tables. Specify --table: {path}")
-
-            selected_traces = [
-                trace for trace in traces
-                if table is None or trace.get("table") == table
-            ]
-
-            if not selected_traces:
-                print(f"[yellow]Warning![/yellow] "
-                      f'No trace for table "{table}" in {path}')
-                continue
-
-            for trace in selected_traces:
-                job_id = str(trace["jobId"])
-
-                variant = trace.get("variant")
-                iteration = trace.get("iteration")
-
-                description = trace.get("description", "")
-
-                if isinstance(description, list):
-                    description = description[0] if description else ""
-
-                metric_name = str(trace["metric"])
-                trace_name = trace.get("name")
-
-                interval = float(trace["interval"])
-
-                if not math.isfinite(interval) or interval < 0:
-                    raise ValueError(f"Invalid measurement interval in {path}")
-
-                if "rawUnit" in trace:
-                    unit = trace["rawUnit"]
-
-                    if "rawValues" in trace:
-                        values = trace["rawValues"]
-                    else:
-                        scale = float(trace.get("unitScale", 1))
-
-                        if not math.isfinite(scale) or scale <= 0:
-                            raise ValueError("Invalid unit scale.")
-
-                        values = [
-                            None if value is None else value * scale
-                            for value in values
-                        ]
-                else:
-                    unit = trace.get("unit", "")
-                    values = trace.get("values", [])
-
-                x = [i * interval for i in range(len(values))]
-
-                if job_id_label_mapping:
-                    label = job_id_label_mapping(job_id)
-                else:
-                    label = str(variant) if variant else f"Job {job_id}"
-
-                if trace_name and (len(selected_traces) > 1
-                                   or trace_name != metric_name):
-                    label += f": {trace_name}"
-
-                if iteration_in_label and iteration is not None:
-                    label += f" #{iteration}"
-
-                ax.plot(x, values, label=label)
-
-                unit = trace.get("unit", "")
-
-                ax.set_ylabel(metric_name + (f" [{unit}]" if unit else ""))
-
-                if description:
-                    ax.set_title(str(description))
-
-                plotted_traces += 1
-
-        if plotted_traces == 0:
-            raise ValueError("No matching measurement traces were found.")
-
-        ax.set_xlabel("Time [s]")
-
-        handles, _ = ax.get_legend_handles_labels()
-
-        if handles:
-            ax.legend()
-
-    fig.set_size_inches(*(dimension * figure_scale
-                          for dimension in fig.get_size_inches()))
-
-    fig.tight_layout()
-
-    if output_path:
-        fig.savefig(
-            output_path,
-            dpi=dpi,
-            bbox_inches="tight",
-        )
-
-    if show:
-        plt.show()
-
-    return ax
+def _positive_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) and number > 0 else None
 
 
 def roofline_model(
@@ -194,84 +184,105 @@ def roofline_model(
     job_id_label_mapping: None | Callable[[str], str] = None,
 ) -> Axes:
     if style is None:
-        style = ["default", "grid"]
-    assert not use_linear_scale or plot_cache_bandwidth != use_linear_scale, (
-        "Cannot use linear scale when plotting cache bandwidth")
-    data = json.loads(path.read_text())
-    node_benchmarks = data["node_benchmarks"]
-    assert precision in ["sp", "dp"]
+        style = ["default", "grid"
+                 ] if "grid" in plt.style.available else ["default"]
+    _validate_plot_options(ax, figsize, figure_scale, dpi)
+    if use_linear_scale and plot_cache_bandwidth:
+        raise ValueError(
+            "Cannot use linear scale when plotting cache bandwidth.")
+    if precision not in ("sp", "dp"):
+        raise ValueError("Precision must be sp or dp.")
     performance_ceiling = performance_ceiling.lower()
-    assert performance_ceiling in [
-        "scalar", "sse", "avx", "avx512", "avx512_fma"
-    ]
-    if (
-            result_type == "max"
-    ):  # TODO Max is a better alias for peak, since it's measured and not theoretical performance
-        result_type = "peak"
-    if result_type == "mean":
-        result_type = "average"
-    assert result_type in ["peak", "median", "average", "total"]
+    if performance_ceiling not in ("scalar", "sse", "avx", "avx512",
+                                   "avx512_fma"):
+        raise ValueError("Unsupported performance ceiling.")
+    result_type = {
+        "max": "peak",
+        "mean": "average"
+    }.get(result_type, result_type)
+    if result_type not in ("peak", "median", "average", "total"):
+        raise ValueError("Unsupported result type.")
 
+    data = json.loads(path.read_text(encoding="utf-8"))
+    node_benchmarks = data["node_benchmarks"]
     jobs = {}
+    required_hashes = set()
     for job_id, job_data in data.get("jobs", {}).items():
         try:
             result = job_data["results"][precision][result_type]
-
-            oi = float(result["operational_intensity"])
-            performance = float(result["performance"])
-
-        except (KeyError, TypeError, ValueError):
-            print(f"[yellow]Warning![/yellow] "
-                  f"Invalid Roofline data for job {job_id}")
+            intensity = _positive_number(result["operational_intensity"])
+            per_node = _positive_number(result.get("performance_per_node"))
+        except (KeyError, TypeError):
+            intensity = per_node = None
+        # Older files may not include per-node performance. Do not silently
+        # guess the node count from the distinct *hardware hashes*.
+        if intensity is None or per_node is None:
+            print(
+                f"[yellow]Skipping job {job_id}: missing or invalid "
+                f"per-node Roofline data.[/yellow]",
+                file=sys.stderr)
             continue
-
-        if not (math.isfinite(oi) and math.isfinite(performance) and oi > 0
-                and performance > 0):
-            print(f"[yellow]Warning![/yellow] "
-                  f"Skipping invalid or zero Roofline data for job {job_id}")
+        hashes = set(job_data.get("node_hashes") or [])
+        if job_data.get("node_hashes_complete") is False:
+            raise ValueError(f"Some node hashes are missing for job {job_id}.")
+        if not hashes or not hashes.issubset(node_benchmarks):
+            raise ValueError(
+                f"Missing benchmark data for node types of job {job_id}.")
+        performance = per_node * 1e9  # GFLOP/s -> FLOP/s per node
+        if not math.isfinite(performance):
+            print(
+                f"[yellow]Skipping job {job_id}: performance overflow.[/yellow]",
+                file=sys.stderr)
             continue
+        required_hashes.update(hashes)
+        jobs[job_id] = (intensity, performance)
+    if not jobs:
+        raise ValueError(
+            "No valid per-node Roofline points found. Re-download the data.")
 
-        jobs[job_id] = result
-
-    roofline_model: dict[str, float] = {}
-    if len(node_benchmarks) > 1:
-        print(
-            "[yellow]Multiple node types used! (Using lowest values for roofline ceiling.)[/yellow]"
-        )
-    for benchmark_data in node_benchmarks.values():
-        for k, v in benchmark_data.items():
-            if k.startswith("bandwidth") and not (plot_cache_bandwidth
-                                                  or k.endswith("mem")):
-                continue
-            roofline_model[k] = min(roofline_model.get(k, v), v)
-    bw_labels = [
-        "BW " + k.split("_")[1].replace("mem", "dram").upper()
-        for k in roofline_model if k.startswith("bandwidth")
-    ]
-    bandwidths = [
-        v for k, v in roofline_model.items() if k.startswith("bandwidth")
-    ]
-    performance_metric = "peakflops"
-    if precision == "sp":
-        performance_metric += "_sp"
+    performance_metric = "peakflops" + ("_sp" if precision == "sp" else "")
     if performance_ceiling != "scalar":
         performance_metric += "_" + performance_ceiling
-    peak_flops = roofline_model[performance_metric]
-    ridge_points = [peak_flops / bw for bw in bandwidths]
+    benchmark_data = [node_benchmarks[h] for h in sorted(required_hashes)]
 
-    if not bandwidths:
+    def common_ceiling(key: str) -> float | None:
+        values = [
+            _positive_number(benchmarks.get(key))
+            for benchmarks in benchmark_data
+        ]
+        if any(value is None for value in values):
+            return None
+        return min(value for value in values if value is not None)
+
+    peak_flops = common_ceiling(performance_metric)
+    dram = common_ceiling("bandwidth_mem")
+    if peak_flops is None or dram is None:
         raise ValueError(
-            "No valid bandwidth ceilings found in node benchmarks.")
-    if not ridge_points:
-        raise ValueError("Unable to calculate Roofline ridge points.")
+            f"Missing or invalid {performance_metric}/DRAM ceilings "
+            "for at least one node type.")
+    bandwidths = [dram]
+    bw_labels = ["BW DRAM"]
+    if plot_cache_bandwidth:
+        for key in ("l1", "l2", "l3"):
+            value = common_ceiling(f"bandwidth_{key}")
+            if value is not None:
+                bandwidths.append(value)
+                bw_labels.append(f"BW {key.upper()}")
+            else:
+                print(
+                    f"[yellow]Omitting {key.upper()}: unavailable on some node types."
+                    "[/yellow]",
+                    file=sys.stderr)
+    if len(required_hashes) > 1:
+        print(
+            "[yellow]Multiple node types: using lowest common ceilings "
+            "(conservative reference, not a per-node hardware model).[/yellow]",
+            file=sys.stderr)
 
-    job_oi = [v["operational_intensity"] for v in jobs.values()]
-    min_x_peak = min(ridge_points)
+    ridge_points = [peak_flops / bw for bw in bandwidths]
+    job_oi = [point[0] for point in jobs.values()]
     min_x = min(job_oi + ridge_points)
     max_x = max(job_oi + ridge_points)
-
-    if min_x <= 0 or max_x <= 0:
-        raise ValueError("Invalid operational intensity range.")
 
     oi = None
     if use_linear_scale:
@@ -309,12 +320,15 @@ def roofline_model(
             fig = plt.figure(figsize=figsize)
             ax = fig.add_subplot(111)
         else:
-            fig = ax.figure
+            root = ax.get_figure(root=True)
+            if not isinstance(root, Figure):
+                raise ValueError(
+                    "The axes must belong to a matplotlib Figure.")
+            fig = root
         ridge_points = []
         for i, (bw, label) in enumerate(zip(bandwidths, bw_labels)):
             ridge = plot_roofline(ax, oi, bw, peak_flops, label, color=f"C{i}")
             ridge_points.append(ridge)
-        oi[oi >= min_x_peak]
         label = f"{precision.upper()} Peak FLOPS"
         if performance_ceiling != "scalar":
             label += f" ({performance_ceiling.upper().replace('_', '-')})"
@@ -329,14 +343,10 @@ def roofline_model(
         )
         markers = ["o", "s", "^", "D", "v", "*"]  # Cycle through
         job_handles = []
-        min_performance = np.inf
-        for i, (job, v) in enumerate(jobs.items()):
-            performance = result[
-                "performance_per_node"] * 1e9  # Convert GFLOPs to FLOPs
-            min_performance = min(min_performance, performance)
+        for i, (job, (intensity, performance)) in enumerate(jobs.items()):
             marker = markers[i % len(markers)]
             handle = ax.scatter(
-                v["operational_intensity"],
+                intensity,
                 performance,
                 s=80,
                 marker=marker,
@@ -345,13 +355,9 @@ def roofline_model(
                 if job_id_label_mapping else job,
             )
             job_handles.append(handle)
+        y_min = 0 if use_linear_scale else min(
+            peak_flops, *(point[1] for point in jobs.values())) / 10
         for x in ridge_points:
-            valid_performances = [
-                v["performance"] * 1e9 for v in jobs.values()
-            ]
-            y_min = (min(valid_performances) /
-                     10 if valid_performances else peak_flops / 100)
-
             ax.vlines(x,
                       y_min,
                       peak_flops,
@@ -360,7 +366,7 @@ def roofline_model(
                       zorder=5)
         ax.set_ylim(bottom=y_min)
         ax.set_xlabel("Operational Intensity [FLOPs / Byte]")
-        ax.set_ylabel("Performance [FLOPS]")
+        ax.set_ylabel("Performance per node [FLOP/s]")
         # TODO Max is a better alias for peak, since it's measured and not theoretical performance
         result_type = "max" if result_type == "peak" else result_type
         ax.set_title(f"Roofline Model ({result_type})")
@@ -415,7 +421,7 @@ def roofline_model(
         fig.set_size_inches(w * figure_scale, h * figure_scale)
         fig.tight_layout()
         if output_path:
-            plt.savefig(output_path, dpi=dpi, bbox_inches="tight")
+            fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
         if show:
             plt.show()
         return ax
