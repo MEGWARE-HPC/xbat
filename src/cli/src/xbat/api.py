@@ -1,20 +1,17 @@
 import http
 import json
 import os
-import sys
-import warnings
+import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
-from functools import wraps
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, TypedDict
 from urllib.parse import urlparse
 
 import keyring
 import requests
-import urllib3
-from keyring.errors import NoKeyringError
+from keyring.errors import KeyringError
 
 DEFAULT_REQUEST_TIMEOUT = (5, 30)
 DOWNLOAD_REQUEST_TIMEOUT = (5, 300)
@@ -98,25 +95,56 @@ class Job:
     run_number: int
     variant: str | None
     node_hashes: set[str]
+    node_hashes_complete: bool = True
 
 
-F = TypeVar("F", bound=Callable[..., Any])
+class BenchmarkVariable(TypedDict):
+    key: str
+    selected: list[str]
 
 
-def _localhost_suppress_security_warning(method: F) -> F:
-
-    @wraps(method)
-    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
-        host = getattr(self, "_Api__host", None)
-        if host == "localhost":
-            with warnings.catch_warnings():
-                warnings.simplefilter(
-                    "ignore", urllib3.exceptions.InsecureRequestWarning)
-                return method(self, *args, **kwargs)
-        else:
-            return method(self, *args, **kwargs)
-
-    return cast(F, wrapper)
+def _write_download(
+    response: requests.Response,
+    output_path: Path,
+    progress_callback: Callable[[float], None] | None = None,
+    *,
+    validate_json: bool = False,
+) -> Path:
+    """Replace the target only after a successful, complete download."""
+    content_length = response.headers.get("content-length")
+    total = int(content_length) if content_length is not None else None
+    # Requests decodes HTTP content encodings before iter_content yields bytes.
+    # A compressed Content-Length therefore cannot validate decoded file size.
+    encoded = response.headers.get("content-encoding",
+                                   "identity").lower() != "identity"
+    downloaded = 0
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb",
+                                         dir=output_path.parent,
+                                         delete=False) as handle:
+            temp_path = Path(handle.name)
+            for chunk in response.iter_content(chunk_size=8192):
+                if not chunk:
+                    continue
+                handle.write(chunk)
+                downloaded += len(chunk)
+                if progress_callback and total and not encoded:
+                    progress_callback(min(downloaded / total, 1.0))
+        if total is not None and not encoded and downloaded != total:
+            raise requests.exceptions.ChunkedEncodingError(
+                f"Incomplete download: expected {total} bytes, got {downloaded}."
+            )
+        if validate_json:
+            with temp_path.open(encoding="utf-8") as handle:
+                json.load(handle)
+        if progress_callback:
+            progress_callback(1.0)
+        temp_path.replace(output_path)
+        return output_path
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 class Api:
@@ -132,12 +160,9 @@ class Api:
     ) -> None:
         self.__instance_label = instance_label
         self.__base_url = base_url.rstrip("/")
-
         parsed = urlparse(self.__base_url)
-
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError("An HTTP(S) base URL is required.")
-
         self.__token_url = f"{self.__base_url}/oauth/token"
         self.__api_version = version
         self.__api_url = f"{self.__base_url}/api/{self.__api_version}"
@@ -148,51 +173,6 @@ class Api:
     def __headers_accept(self, mime_type: str) -> dict[str, str]:
         return {"accept": mime_type}
 
-    def _write_download(
-        response: requests.Response,
-        output_path: Path,
-        progress_callback: Callable[[float], None] | None = None,
-        *,
-        validate_json: bool = False,
-    ) -> Path:
-        total = int(response.headers.get("content-length", 0))
-        downloaded = 0
-        temp_path: Path | None = None
-
-        try:
-            with tempfile.NamedTemporaryFile(
-                    mode="wb",
-                    dir=output_path.parent,
-                    delete=False,
-            ) as handle:
-                temp_path = Path(handle.name)
-
-                for chunk in response.iter_content(chunk_size=8192):
-                    if not chunk:
-                        continue
-
-                    handle.write(chunk)
-                    downloaded += len(chunk)
-
-                    if progress_callback and total:
-                        progress_callback(min(downloaded / total, 1.0))
-
-            if validate_json:
-                with temp_path.open(encoding="utf-8") as handle:
-                    json.load(handle)
-
-            if progress_callback:
-                progress_callback(1.0)
-
-            temp_path.replace(output_path)
-
-            return output_path
-
-        finally:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
-
-    @_localhost_suppress_security_warning
     def authorize(self, user: str, password: str,
                   update_keystore: bool) -> str:
         headers = {
@@ -209,6 +189,7 @@ class Api:
             headers=headers,
             data=data,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         if token_response.status_code == http.HTTPStatus.UNAUTHORIZED:
             raise AccessTokenError("Invalid credentials provided.", False)
@@ -218,10 +199,12 @@ class Api:
             try:
                 keyring.set_password(self.__keyring_system,
                                      self.__instance_label, access_token)
-            except NoKeyringError as exc:
+            except KeyringError as exc:
                 raise AccessTokenError(
-                    "No secure keyring backend is available. "
-                    "Use XBAT_ACCESS_TOKEN or xbat login --ci.") from exc
+                    "Could not store the token in the configured keyring. "
+                    "Use XBAT_ACCESS_TOKEN or xbat login --ci.",
+                    False) from exc
+        self.__access_token = access_token
         return access_token
 
     def __load_access_token(self) -> str:
@@ -231,7 +214,7 @@ class Api:
             try:
                 access_token = keyring.get_password(self.__keyring_system,
                                                     self.__instance_label)
-            except NoKeyringError:
+            except KeyringError:
                 pass
         if not access_token:
             raise AccessTokenError("No access token found.")
@@ -248,12 +231,12 @@ class Api:
     def __headers_auth(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.access_token}"}
 
-    @_localhost_suppress_security_warning
     def validate_access_token(self) -> None:
         response = requests.get(
             f"{self.__api_url}/current_user",
             headers=self.__headers_auth,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         if response.status_code == http.HTTPStatus.UNAUTHORIZED:
             raise AccessTokenError("Access token invalid.")
@@ -261,7 +244,6 @@ class Api:
 
     # region benchmarks
     @property
-    @_localhost_suppress_security_warning
     def benchmark_runs(self) -> dict[int, BenchmarkRun]:
         benchmark_runs_url = f"{self.__api_url}/benchmarks"
         headers = self.__headers_accept(
@@ -270,25 +252,26 @@ class Api:
             benchmark_runs_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
         runs = response.json()["data"]
-        return {
-            r["runNr"]:
-            BenchmarkRun(
-                r["runNr"],
-                r["name"],
-                r["issuer"],
-                r["configuration"]["_id"] if r.get("configuration") else None,
-                (r["configuration"]["configuration"]["configurationName"]
-                 if r.get("configuration") else None),
-                r["state"],
-                r["jobIds"],
+        result = {}
+        for run in runs:
+            config = run.get("configuration") or {}
+            config_data = config.get("configuration") or {}
+            number = run["runNr"]
+            result[number] = BenchmarkRun(
+                number,
+                run["name"],
+                run["issuer"],
+                config.get("_id"),
+                config_data.get("configurationName"),
+                run["state"],
+                run.get("jobIds") or [],
             )
-            for r in runs
-        }
+        return result
 
-    @_localhost_suppress_security_warning
     def export_runs(
         self,
         run_ids: list[int],
@@ -306,39 +289,32 @@ class Api:
             "runNrs": run_ids,
             "anonymise": anonymise,
         }
-        response = requests.post(
-            export_url,
-            headers=headers,
-            json=payload,
-            stream=True,
-            verify=self.__verify_ssl,
-        )
-        if response.status_code == http.HTTPStatus.FORBIDDEN:
-            raise InsufficientPermissionsError(
-                "You don't have permission to export benchmarks.\n"
-                "(Only managers and administrators can export benchmarks.)")
-        if response.status_code == http.HTTPStatus.NO_CONTENT:
-            raise FileNotFoundError("No benchmark data available for export.")
-        response.raise_for_status()
-        total = int(response.headers.get("content-length", 0))
-        downloaded = 0
-        chunk_size = 8192
-        with open(output_path, "wb") as f:
-            for chunk in response.iter_content(chunk_size=chunk_size):
-                if chunk:
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    if progress_callback and total:
-                        progress_callback(downloaded / total)
-        return output_path
+        with requests.post(
+                export_url,
+                headers=headers,
+                json=payload,
+                stream=True,
+                verify=self.__verify_ssl,
+                timeout=DOWNLOAD_REQUEST_TIMEOUT,
+        ) as response:
+            if response.status_code == http.HTTPStatus.FORBIDDEN:
+                raise InsufficientPermissionsError(
+                    "Only managers and administrators can export benchmarks.")
+            if response.status_code == http.HTTPStatus.NO_CONTENT:
+                raise FileNotFoundError(
+                    "No benchmark data available for export.")
+            response.raise_for_status()
+            if response.status_code != http.HTTPStatus.OK:
+                raise RuntimeError(
+                    f"Unexpected export status {response.status_code}")
+            return _write_download(response, output_path, progress_callback)
 
-    @_localhost_suppress_security_warning
     def start_run(
         self,
         config_id: str,
         name: str,
         share_project_ids: Iterable[str] | None = None,
-        variables: list[str] | None = None,
+        variables: list[BenchmarkVariable] | None = None,
     ) -> int:
         if share_project_ids is None:
             share_project_ids = []
@@ -352,22 +328,31 @@ class Api:
             "sharedProjects": list(share_project_ids),
             "variables": variables,
         }
-        response = requests.post(
-            url,
-            headers=headers,
-            json=payload,
-            verify=self.__verify_ssl,
-        )
-        response.raise_for_status()
-        # TODO Temporary error handling. (Only necessary until API update.)
         try:
-            return response.json()["data"]["runNr"]
-        except Exception:  # noqa: BLE001
+            response = requests.post(
+                url,
+                headers=headers,
+                json=payload,
+                verify=self.__verify_ssl,
+                timeout=DEFAULT_REQUEST_TIMEOUT,
+            )
+        except (requests.ConnectionError, requests.Timeout) as exc:
             raise RuntimeError(
-                "Benchmark was started, but could not determine the run number."
-                + " (Check the web UI!)")
+                "Could not confirm the benchmark submission result. "
+                "Check the web UI before attempting another submission."
+            ) from exc
+        response.raise_for_status()
+        try:
+            run_number = response.json()["data"]["runNr"]
+            if type(run_number) is not int:
+                raise ValueError("Invalid run number")
+            return run_number
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "The submission returned success, but no valid run number. "
+                "Check the web UI before attempting another submission."
+            ) from exc
 
-    @_localhost_suppress_security_warning
     def update_run(
         self,
         run_number: int,
@@ -376,6 +361,8 @@ class Api:
     ) -> None:
         if name is None and share_projects_ids is None:
             raise ValueError("No values to update run with provided.")
+        if name is not None and share_projects_ids is not None:
+            raise ValueError("Update the name or shared projects, not both.")
         url = f"{self.__api_url}/benchmarks/{run_number}"
         headers = self.__headers_auth
         payload: dict[str, Any] = {}
@@ -388,10 +375,10 @@ class Api:
             headers=headers,
             json=payload,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
 
-    @_localhost_suppress_security_warning
     def cancel_run(self, run_id: int) -> None:
         cancelation_url = f"{self.__api_url}/benchmarks/{run_id}/cancel"
         headers = self.__headers_auth
@@ -399,10 +386,10 @@ class Api:
             cancelation_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
 
-    @_localhost_suppress_security_warning
     def delete_run(self, run_id: int) -> None:
         deletion_url = f"{self.__api_url}/benchmarks/{run_id}"
         headers = self.__headers_auth
@@ -410,18 +397,21 @@ class Api:
             deletion_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
 
     # endregion benchmarks
 
     # region jobs
-    @_localhost_suppress_security_warning
     def get_jobs(
         self,
         run_ids: list[int] | None = None,
         job_ids: list[int] | None = None,
+        *,
+        timeout: tuple[float, float] = DEFAULT_REQUEST_TIMEOUT,
     ) -> list[Job]:
+        jobs_url = f"{self.__api_url}/jobs"
         if run_ids is not None and job_ids is not None:
             raise ValueError("Specify either run_ids or job_ids, not both.")
 
@@ -430,9 +420,20 @@ class Api:
 
         if job_ids is not None and not job_ids:
             return []
-
-        jobs_url = f"{self.__api_url}/jobs"
-
+        ids = run_ids if run_ids is not None else job_ids
+        if ids is not None and len(ids) > 100:
+            # Bound URL size when listing large numbers of runs or jobs.
+            unique_ids = list(dict.fromkeys(ids))
+            return [
+                job for offset in range(0, len(unique_ids), 100)
+                for job in self.get_jobs(
+                    run_ids=unique_ids[offset:offset +
+                                       100] if run_ids is not None else None,
+                    job_ids=unique_ids[offset:offset +
+                                       100] if job_ids is not None else None,
+                    timeout=timeout,
+                )
+            ]
         params: dict[str, Any] = {"short": "true"}
 
         if run_ids is not None:
@@ -449,50 +450,50 @@ class Api:
             headers=headers,
             params=params,
             verify=self.__verify_ssl,
-            timeout=DEFAULT_REQUEST_TIMEOUT,
+            timeout=timeout,
         )
         response.raise_for_status()
 
         def parse_job(job_dict: dict[str, Any]) -> Job:
-            configuration = job_dict.get("configuration") or {}
-            jobscript = configuration.get("jobscript") or {}
 
+            def optional_dict(value: Any) -> dict[str, Any]:
+                return value if isinstance(value, dict) else {}
+
+            configuration = optional_dict(job_dict.get("configuration"))
+            jobscript = optional_dict(configuration.get("jobscript"))
             variant = jobscript.get("variantName")
 
-            if variant is not None:
-                variant = str(variant)
-
-            job_info = job_dict.get("jobInfo") or {}
+            job_info = optional_dict(job_dict.get("jobInfo"))
             job_state = job_info.get("jobState")
-
             if isinstance(job_state, list):
-                job_state = ",".join(str(state) for state in job_state)
+                job_state = ",".join(
+                    str(state) for state in job_state if state is not None)
+            state = str(job_state).lower() if job_state else "unknown"
 
-            if job_state is None:
-                job_state = "unknown"
-            else:
-                job_state = str(job_state).lower()
-
-            nodes = job_dict.get("nodes") or {}
-
+            nodes = optional_dict(job_dict.get("nodes"))
             node_hashes = {
                 node["hash"]
-                for node in nodes.values()
-                if isinstance(node, dict) and node.get("hash")
+                for node in nodes.values() if isinstance(node, dict)
+                and isinstance(node.get("hash"), str) and node["hash"]
             }
+            # A set of hashes counts hardware types, not individual nodes.
+            # Check each node separately to detect incomplete benchmark metadata.
+            node_hashes_complete = bool(nodes) and all(
+                isinstance(node, dict) and isinstance(node.get("hash"), str)
+                and bool(node["hash"]) for node in nodes.values())
 
             return Job(
                 job_id=int(job_dict["jobId"]),
-                state=job_state,
+                state=state,
                 run_number=int(job_dict["runNr"]),
-                variant=variant,
+                variant=str(variant) if variant is not None else None,
                 node_hashes=node_hashes,
+                node_hashes_complete=node_hashes_complete,
             )
 
         return [parse_job(j) for j in response.json()["data"]]
 
-    @_localhost_suppress_security_warning
-    def get_job_output(self, job_id: int) -> tuple[str, str]:
+    def get_job_output(self, job_id: int) -> tuple[str | None, str | None]:
         jobs_url = f"{self.__api_url}/jobs/{job_id}/output"
         headers = self.__headers_accept(
             "application/json") | self.__headers_auth
@@ -500,20 +501,22 @@ class Api:
             jobs_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
         output = response.json()
         return output["standardOutput"], output["standardError"]
 
-    @_localhost_suppress_security_warning
     def get_job_metrics(self, job_id: int) -> dict[str, list[str]]:
-        jobs_url = f"{self.__api_url}/metrics?jobIds={job_id}"
+        jobs_url = f"{self.__api_url}/metrics"
         headers = self.__headers_accept(
             "application/json") | self.__headers_auth
         response = requests.get(
             jobs_url,
             headers=headers,
+            params={"jobId": job_id},
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
         grouped_metrics: dict[str, list[str]] = {}
@@ -521,7 +524,6 @@ class Api:
             grouped_metrics[group_name] = list(group.keys())
         return grouped_metrics
 
-    @_localhost_suppress_security_warning
     def get_job_roofline(self, job_ids: list[int]) -> dict[str, dict]:
         roofline_model_data_url = f"{self.__api_url}/metrics/roofline?jobIds={','.join([str(i) for i in job_ids])}"
         headers = self.__headers_accept(
@@ -530,11 +532,11 @@ class Api:
             roofline_model_data_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=DOWNLOAD_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
         return response.json()["data"]
 
-    @_localhost_suppress_security_warning
     def cancel_job(self, job_id: int) -> None:
         cancelation_url = f"{self.__api_url}/slurm/jobs/{job_id}/cancel"
         headers = self.__headers_auth
@@ -542,6 +544,7 @@ class Api:
             cancelation_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
 
@@ -549,15 +552,23 @@ class Api:
 
     # region nodes
     @property
-    @_localhost_suppress_security_warning
     def nodes(self) -> dict[str, dict]:
+        return self.get_nodes()
+
+    def get_nodes(self,
+                  node_hashes: Iterable[str] | None = None) -> dict[str, dict]:
+        hashes = sorted(set(node_hashes)) if node_hashes is not None else None
+        if hashes == []:
+            return {}
         nodes_url = f"{self.__api_url}/nodes"
         headers = self.__headers_accept(
             "application/json") | self.__headers_auth
         response = requests.get(
             nodes_url,
             headers=headers,
+            params={"node_hashes": hashes} if hashes is not None else None,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
         return response.json()
@@ -566,7 +577,6 @@ class Api:
 
     # region configurations
     @property
-    @_localhost_suppress_security_warning
     def configurations(self) -> dict[str, Configuration]:
         configurations_url = f"{self.__api_url}/configurations"
         headers = self.__headers_accept(
@@ -575,7 +585,9 @@ class Api:
             configurations_url,
             headers=headers,
             verify=self.__verify_ssl,
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
+        response.raise_for_status()
         configurations = response.json()["data"]
         projects = {p.project_id: p for p in self.projects}
 
@@ -605,7 +617,6 @@ class Api:
 
     # region projects
     @property
-    @_localhost_suppress_security_warning
     def projects(self) -> list[Project]:
         projects_url = f"{self.__api_url}/projects"
         headers = self.__headers_accept(
@@ -614,7 +625,7 @@ class Api:
             projects_url,
             headers=headers,
             verify=self.__verify_ssl,
-            timeout=(5, 30),
+            timeout=DEFAULT_REQUEST_TIMEOUT,
         )
         response.raise_for_status()
         return [Project(p["_id"], p["name"]) for p in response.json()["data"]]
@@ -622,7 +633,6 @@ class Api:
     # endregion projects
 
     # region measurements
-    @_localhost_suppress_security_warning
     def download_job_measurements(
         self,
         job_id: int,
@@ -640,9 +650,11 @@ class Api:
             raise ValueError("Cannot select metric if group is not provided.")
         if not metric and group:
             raise ValueError("Metric must be provided if group is given.")
-        # If no node is specified, the API retrieves data from all nodes and groups it by the corresponding level.
-        # if not node and level != MeasurementLevel.job:
-        #     raise ValueError('Node must be provided if level is not "job".')
+        if level not in (MeasurementLevel.job,
+                         MeasurementLevel.node) and not node:
+            raise ValueError("Select a node when exporting below node level.")
+        if level == MeasurementLevel.job and node:
+            raise ValueError("A node cannot be selected at job level.")
         if file_format not in ["csv", "json"]:
             raise ValueError("Invalid file format.")
         if file_format == "json" and not metric:
@@ -658,39 +670,32 @@ class Api:
         for k, v in params.items():
             params[k] = str(v)
         measurement_url = f"{self.__api_url}/measurements/{job_id}/{file_format}"
-        headers = self.__headers_accept(
-            f"text/{file_format}") | self.__headers_auth
-        response = requests.get(
-            measurement_url,
-            headers=headers,
-            params=params,
-            stream=True,
-            verify=self.__verify_ssl,
-        )
-        if response.status_code == http.HTTPStatus.OK:
-            total = int(response.headers.get("content-length", 0))
-            downloaded = 0
-            chunk_size = 8192
-            with open(output_path, "wb") as f:
-                for chunk in response.iter_content(chunk_size=chunk_size):
-                    if chunk:
-                        f.write(chunk)
-                        downloaded += len(chunk)
-                        if progress_callback and total:
-                            progress_callback(downloaded / total)
-            if file_format == "json":
-                # Pretty-print
-                data = json.loads(output_path.read_text())
-                output_path.write_text(json.dumps(data, indent=3))
-        elif response.status_code == http.HTTPStatus.BAD_REQUEST:
-            raise ValueError(
-                "Could not fulfill request for combination of job_id, group and metric."
+        mime_type = "application/json" if file_format == "json" else "text/csv"
+        headers = self.__headers_accept(mime_type) | self.__headers_auth
+        with requests.get(
+                measurement_url,
+                headers=headers,
+                params=params,
+                stream=True,
+                verify=self.__verify_ssl,
+                timeout=DOWNLOAD_REQUEST_TIMEOUT,
+        ) as response:
+            if response.status_code == http.HTTPStatus.BAD_REQUEST:
+                raise ValueError(
+                    "Invalid combination of job, group, metric, level or node."
+                )
+            if response.status_code == http.HTTPStatus.NOT_FOUND:
+                raise FileNotFoundError(
+                    f"No matching measurements found for job {job_id}.")
+            response.raise_for_status()
+            if response.status_code != http.HTTPStatus.OK:
+                raise RuntimeError(
+                    f"Unexpected download status {response.status_code}")
+            return _write_download(
+                response,
+                output_path,
+                progress_callback,
+                validate_json=file_format == "json",
             )
-        elif response.status_code == http.HTTPStatus.NOT_FOUND:
-            raise FileNotFoundError(
-                f"job_id {job_id} or combination of job_id, group and metric not found."
-            )
-        response.raise_for_status()
-        return output_path
 
     # endregion measurements
