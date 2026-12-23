@@ -105,7 +105,24 @@ def metric(
                 if not math.isfinite(interval) or interval < 0:
                     raise ValueError(f"Invalid measurement interval in {path}")
 
-                values = trace.get("values", [])
+                if "rawUnit" in trace:
+                    unit = trace["rawUnit"]
+
+                    if "rawValues" in trace:
+                        values = trace["rawValues"]
+                    else:
+                        scale = float(trace.get("unitScale", 1))
+
+                        if not math.isfinite(scale) or scale <= 0:
+                            raise ValueError("Invalid unit scale.")
+
+                        values = [
+                            None if value is None else value * scale
+                            for value in values
+                        ]
+                else:
+                    unit = trace.get("unit", "")
+                    values = trace.get("values", [])
 
                 x = [i * interval for i in range(len(values))]
 
@@ -314,7 +331,8 @@ def roofline_model(
         job_handles = []
         min_performance = np.inf
         for i, (job, v) in enumerate(jobs.items()):
-            performance = v["performance"] * 1e9  # Convert GFLOPs to FLOPs
+            performance = result[
+                "performance_per_node"] * 1e9  # Convert GFLOPs to FLOPs
             min_performance = min(min_performance, performance)
             marker = markers[i % len(markers)]
             handle = ax.scatter(
