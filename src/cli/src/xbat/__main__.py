@@ -1,8 +1,9 @@
 import builtins
 import contextlib
 import json
+import math
 import os
-import requests
+import re
 import shlex
 import sys
 import time
@@ -18,6 +19,7 @@ import click  # type: ignore[import-not-found]
 import invoke.exceptions
 import pandas as pd
 import questionary
+import requests
 import typer
 from fabric import Connection  # type: ignore[import-untyped]
 from invoke import Context
@@ -26,18 +28,8 @@ from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
 
-from .api import (
-    AccessTokenError,
-    Api,
-    BenchmarkRun,
-    Configuration,
-    MeasurementGroup,
-    MeasurementLevel,
-)
-
-os.environ[
-    "MPLBACKEND"] = "WebAgg"  # Seems to be required when plotting from uv.
-from . import plot
+from .api import (AccessTokenError, Api, BenchmarkRun, Configuration,
+                  MeasurementGroup, MeasurementLevel, Project)
 
 
 def warn(*args: Any, category: str = "Warning", **kwargs: Any) -> None:
@@ -60,10 +52,16 @@ class App(typer.Typer):
             try:
                 return super().__call__(*args, **kwargs)
             finally:
-                if self.forward_ctx:
-                    self.forward_ctx.close()
-                if self.connection:
-                    self.connection.close()
+                try:
+                    if self.forward_ctx:
+                        self.forward_ctx.close()
+                finally:
+                    self.forward_ctx = None
+                    if self.connection:
+                        try:
+                            self.connection.close()
+                        finally:
+                            self.connection = None
         except invoke.exceptions.ThreadException as e:
             if "Address already in use" in str(e):
                 print(
@@ -72,7 +70,7 @@ class App(typer.Typer):
                 print(
                     "(Close the other application or use a different port: --ssh-forwarding-port <PORT>)"
                 )
-                raise sys.exit(1)
+                raise SystemExit(1)
             raise
 
     def exec_cmd(self, cmd: str) -> tuple[int, str, str]:
@@ -82,14 +80,11 @@ class App(typer.Typer):
         return result.exited, result.stdout.strip(), result.stderr.strip()
 
     def check_command_exits(self, command: str) -> bool:
-        return (os.EX_OK == self.exec_cmd(f"command -v {command}")[0] or
-                # Try again for Windows CMD
-                os.EX_OK == self.exec_cmd(f"where {command}")[0])
+        return self.exec_cmd(f"command -v {shlex.quote(command)}")[0] == 0
 
     def check_file_exists(self, path: Path | str) -> bool:
         if self.connection is None:
             return Path(path).is_file()
-
         return self.exec_cmd(f"test -f {shlex.quote(str(path))}")[0] == 0
 
 
@@ -102,6 +97,7 @@ app = App(
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     ssh_forwarding_target: Annotated[
         str | None,
         typer.Option(
@@ -120,61 +116,74 @@ def main(
         envvar="XBAT_BASE_URL")] = "https://demo.xbat.dev",
     api_version: Annotated[str,
                            typer.Option(envvar="XBAT_API_VERSION")] = "v1",
-    # Just for documentation in help
     access_token: Annotated[
         str | None,
-        typer.Option(envvar="XBAT_ACCESS_TOKEN",
-                     help="Alternative to using keyring."),
+        typer.Option(
+            envvar="XBAT_ACCESS_TOKEN",
+            help=
+            "Alternative to keyring (prefer XBAT_ACCESS_TOKEN over command-line tokens)."
+        ),
     ] = None,
+    insecure: Annotated[
+        bool,
+        typer.Option("--insecure",
+                     envvar="XBAT_INSECURE",
+                     help="Disable HTTPS certificate verification (unsafe)."),
+    ] = False,
 ):
+    # Plotting only reads local files; never open SSH/API connections here.
+    if ctx.invoked_subcommand == "plot":
+        return
+
+    base_url = base_url.rstrip("/")
+    try:
+        configured_url = urlparse(base_url)
+        remote_port = configured_url.port
+        if remote_port is None:
+            remote_port = 443 if configured_url.scheme == "https" else 80
+        if not 1 <= remote_port <= 65535:
+            raise ValueError("Remote port must be between 1 and 65535.")
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--base-url") from exc
+    if (configured_url.scheme not in ("http", "https")
+            or configured_url.hostname is None
+            or configured_url.username is not None
+            or configured_url.password is not None or configured_url.query
+            or configured_url.fragment):
+        raise typer.BadParameter(
+            "Expected an HTTP(S) URL without credentials, query or fragment.",
+            param_hint="--base-url",
+        )
     app.base_url = base_url
-    app.instance_label = app.base_url
-    show_help = "-h" in sys.argv or "--help" in sys.argv
-    parsed_url = urlparse(app.base_url)
-    remote_port = parsed_url.port
-    if not remote_port:
-        remote_port = 443 if parsed_url.scheme.lower() == "https" else 80
-
-    configured_url = urlparse(base_url)
-
-    remote_port = configured_url.port or (443 if configured_url.scheme.lower()
-                                          == "https" else 80)
-
+    app.instance_label = base_url
     app.local_port = (ssh_forwarding_port
                       if ssh_forwarding_port is not None else remote_port)
+    if not 1 <= app.local_port <= 65535:
+        raise typer.BadParameter("Port must be between 1 and 65535.",
+                                 param_hint="--ssh-forwarding-port")
 
-    api_base_url = base_url.rstrip("/")
-
+    show_help = "-h" in sys.argv or "--help" in sys.argv
     if ssh_forwarding_target and not show_help:
         app.connection = Connection(ssh_forwarding_target)
-
-        remote_host = app.connection.run(
-            "hostname",
-            hide=True,
-        ).stdout.strip()
-
         app.forward_ctx = contextlib.ExitStack()
-
         forward = app.connection.forward_local(
             app.local_port,
             remote_port=remote_port,
-            remote_host=remote_host,
+            remote_host=configured_url.hostname,
+            local_host="127.0.0.1",
         )
-
         app.forward_ctx.enter_context(forward)
-
-        # Replace the remote endpoint with the local forwarding endpoint.
-        api_base_url = configured_url._replace(
-            netloc=f"localhost:{app.local_port}").geturl()
-
+        app.base_url = configured_url._replace(
+            netloc=f"127.0.0.1:{app.local_port}").geturl()
         app.instance_label += (
             f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})")
 
     app.api = Api(
         app.instance_label,
-        api_base_url,
+        app.base_url,
         api_version,
         access_token,
+        verify_ssl=not insecure,
     )
 
 
@@ -221,10 +230,7 @@ def login(ci: Annotated[
             "using the environment variables XBAT_USER and XBAT_PASS.")
     if not ci and user and password:
         print("[bold blue]Found credentials in environment![/bold blue]")
-        try:
-            access_token = app.api.authorize(user, password, not ci)
-        except AccessTokenError:
-            raise AccessTokenError("Implicit credentials were invalid")
+        access_token = app.api.authorize(user, password, not ci)
     if not access_token:
         user = user if ci else typer.prompt("User", default=user)
         password = password if ci else typer.prompt("Password",
@@ -263,8 +269,10 @@ def require_valid_access_token() -> Callable:
 def ls(
     filter_config: Annotated[
         str | None,
-        typer.
-        Option("--config", "-c", help="Filter benchmark runs by config name."),
+        typer.Option("--config",
+                     "-c",
+                     help="Filter benchmark runs by configuration name or ID."
+                     ),
     ] = None,
     filter_issuer: Annotated[
         str | None,
@@ -292,14 +300,12 @@ def ls(
     if filter_issuer:
         runs = [r for r in runs if r.issuer == filter_issuer]
 
-    configs = app.api.configurations
-
+    # Benchmark snapshots remain valid even after configuration removal or rename.
     def get_config(run: BenchmarkRun) -> tuple[str, str]:
-        return (run.config_id or "N/A", run.config_name or "N/A")
+        return run.config_id or "N/A", run.config_name or "N/A"
 
     if filter_config:
         needle = filter_config.casefold()
-
         runs = [
             run for run in runs if run.config_id == filter_config or (
                 run.config_name is not None
@@ -308,9 +314,7 @@ def ls(
     columns = ["run", "name", "config", "config_name", "issuer", "run_state"]
     job_variant_state: dict[int, tuple[str, str]] = {}
     if filter_variant and not list_jobs:
-        print(
-            "[bold yellow]Warning![/bold yellow] Option [italic]--variant[/italic]/[italic]-v[/italic] implies option [italic]--list-jobs[/italic]/[italic]-j[/italic]."
-        )
+        warn("Option --variant implies --jobs.")
         list_jobs = True
     if list_jobs:
         columns += ["job", "variant", "job_state"]
@@ -337,7 +341,8 @@ def ls(
         ]
         if list_jobs:
             for job_id in run.job_ids:
-                variant, job_state = job_variant_state[job_id]
+                variant, job_state = job_variant_state.get(
+                    job_id, ("N/A", "unknown"))
                 if filter_variant and filter_variant != variant:
                     continue
                 table.add_row(*values, str(job_id), variant, job_state)
@@ -359,12 +364,16 @@ def rm(
         Option("--quiet", "-q", help="Do not output and continue on failure."),
     ] = False,
 ):
+    failed = False
     for run in runs:
         try:
             app.api.delete_run(run)
         except Exception:
             if not quiet:
                 raise
+            failed = True
+    if failed:
+        raise typer.Exit(1)
 
 
 @app.command(help="Show the output and error of a job.")
@@ -375,11 +384,10 @@ def log(job: Annotated[int, typer.Argument(help="ID of the finished job.")], ):
     if not stdout and not stderr:
         raise FileNotFoundError(f"No output or error found for job {job}.")
     if stdout:
-        Console(highlight=False).print(stdout)
+        sys.stdout.write(stdout)
         sys.stdout.flush()
     if stderr:
-        Console(highlight=False,
-                stderr=True).print(typer.style(stderr, fg=typer.colors.RED))
+        sys.stderr.write(stderr)
         sys.stderr.flush()
 
 
@@ -420,44 +428,39 @@ def pull(
         ),
     ] = False,
 ):
-
-    if output_path is None:
-        output_path = Path().absolute()
     file_format = "json" if as_json else "csv"
+    if group is not None and not metric:
+        raise ValueError("--metric is required when --group is specified.")
+    if as_json and not metric:
+        raise ValueError("JSON requires --metric (and --group if ambiguous).")
+    if level not in (MeasurementLevel.job, MeasurementLevel.node) and not node:
+        raise ValueError("--node is required below node level.")
+    if level == MeasurementLevel.job and node:
+        raise ValueError("--node cannot be used at job level.")
+
     if job_id is None:
         runs = {
             number: run
             for number, run in app.api.benchmark_runs.items()
             if run.state == "done"
         }
-
         if not runs:
             raise ValueError("No finished benchmark runs found.")
-
         jobs = {}
-
         for job in app.api.get_jobs(run_ids=list(runs)):
             run = runs.get(job.run_number)
-
             if run is None:
                 continue
-
             label = run.name
-
             if run.config_name:
                 label += f" [{run.config_name}]"
-
             if job.variant:
                 label += f" ({job.variant})"
-
             jobs[job.job_id] = label
-
         if not jobs:
             raise ValueError("No jobs found in finished benchmark runs.")
-
         if not sys.stdin.isatty():
             raise ValueError("--job-id is required in non-interactive mode.")
-
         job_id = questionary.select(
             "Select a job ID:",
             choices=[{
@@ -465,65 +468,67 @@ def pull(
                 "value": k
             } for k, v in jobs.items()],
         ).ask()
-
         if job_id is None:
             raise typer.Abort()
-    if output_path.is_dir():
-        metric_fmtd = str(metric)
-        if metric:
-            metric_fmtd = "".join(
-                [m[0].upper() + m[1:].lower() for m in metric.split()])
-        output_path = output_path / (
-            f"xbat_job-{job_id}_group-{group}" +
-            (f"_metric-{metric_fmtd}" if metric else "") + f"_level-{level}" +
-            (f"_node-{node}" if node else "") + f".{file_format}")
-        print(f"[italic white]Saving output to {output_path}[/italic white]")
-    if output_path.suffix.lower() != f".{file_format}":
-        print(
-            f'[bold yellow]Warning![/bold yellow] Output path {output_path} does not end in ".{file_format}"'
-        )
+
     if metric:
-        available_metrics = {
-            MeasurementGroup(k): v
-            for k, v in app.api.get_job_metrics(job_id).items()
-        }
-        # Try to infer the group
-        if not group:
-            for k, v in available_metrics.items():
-                if metric in v:
-                    if group:
-                        raise ValueError(
-                            f'Metric "{metric}" is ambiguous. (Specify a group!)'
-                        )
-                    group = MeasurementGroup(k)
-        assert group, '"None" should have been handled above'
-        if metric not in available_metrics[group]:
-            options_list = "\n- ".join([""] + available_metrics[group])
-            raise ValueError(
-                f'Group "{group}" has not metric "{metric}".\n\nOptions:{options_list}'
-            )
+        available_metrics = app.api.get_job_metrics(job_id)
+        if group is None:
+            matches = [
+                name for name, metrics in available_metrics.items()
+                if metric in metrics
+            ]
+            if not matches:
+                raise ValueError(
+                    f'Metric "{metric}" is not available for job {job_id}.')
+            if len(matches) > 1:
+                raise ValueError(
+                    f'Metric "{metric}" is ambiguous ({", ".join(matches)}). '
+                    "Specify --group.")
+            try:
+                group = MeasurementGroup(matches[0])
+            except ValueError as exc:
+                raise ValueError(
+                    f'Unsupported metric group "{matches[0]}".') from exc
+        if metric not in available_metrics.get(group.value, []):
+            options = ", ".join(available_metrics.get(group.value,
+                                                      [])) or "none"
+            raise ValueError(f'Metric "{metric}" is not in group "{group}". '
+                             f"Available metrics: {options}")
+
+    if output_path is None:
+        output_path = Path.cwd()
+    if output_path.is_dir():
+
+        def safe_component(value: str) -> str:
+            return re.sub(r"[^A-Za-z0-9._-]+", "_",
+                          value).strip("._") or "unknown"
+
+        parts = [f"xbat_job-{job_id}", f"group-{group or 'all'}"]
+        if metric:
+            parts.append(f"metric-{safe_component(metric)}")
+        parts.append(f"level-{level}")
+        if node:
+            parts.append(f"node-{safe_component(node)}")
+        output_path = output_path / ("_".join(parts) + f".{file_format}")
+        if verbose:
+            warn(f"Saving output to {output_path}", category="Info")
+    if output_path.suffix.lower() != f".{file_format}":
+        warn(f'Output path {output_path} does not end in ".{file_format}"')
+
     pull_args = (job_id, output_path, group, metric, level, node, file_format)
     if not verbose:
         app.api.download_job_measurements(*pull_args)
+        return
+    with Progress(console=Console(stderr=True)) as progress:
+        task = progress.add_task("Download", total=1)
+        app.api.download_job_measurements(
+            *pull_args, lambda x: progress.update(task, completed=x))
+    if file_format == "csv":
+        print(pd.read_csv(output_path))
     else:
-        with Progress() as progress:
-            task = progress.add_task("Download", total=1)
-            app.api.download_job_measurements(
-                *pull_args,
-                lambda x: progress.update(task, completed=x),
-            )
-    if verbose:
-        if file_format == "csv":
-            df = pd.read_csv(output_path)
-            print(df)
-        else:
-            data = json.loads(output_path.read_text(encoding="utf-8"))
-
-            builtins.print(json.dumps(
-                data,
-                indent=2,
-                ensure_ascii=False,
-            ))
+        data = json.loads(output_path.read_text(encoding="utf-8"))
+        builtins.print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
 @app.command(help="Show the roofline model data of one or more finished jobs.")
@@ -538,76 +543,63 @@ def roofline(
         bool,
         typer.Option("--json", help="Output as JSON instead of CSV.")] = False,
 ):
-    job_id_node_hashes = {
-        j.job_id: j.node_hashes
-        for j in app.api.get_jobs(job_ids=job_ids)
-    }
-    node_hashes = set().union(*job_id_node_hashes.values())
+    jobs_by_id = {job.job_id: job for job in app.api.get_jobs(job_ids=job_ids)}
+    missing_jobs = set(job_ids) - jobs_by_id.keys()
+    if missing_jobs:
+        raise ValueError(f"Jobs not found: {sorted(missing_jobs)}")
+    node_hashes = set().union(*(job.node_hashes
+                                for job in jobs_by_id.values()))
     node_hash_benchmarks = {
-        n["hash"]: n["benchmarks"]
-        for n in app.api.nodes.values()
-        if "benchmarks" in n and n["hash"] in node_hashes
+        node_hash: node.get("benchmarks") or {}
+        for node_hash, node in app.api.get_nodes(node_hashes).items()
     }
     roofline_model_data = app.api.get_job_roofline(job_ids)
+    jobs = {}
+    for job_id in sorted(set(job_ids)):
+        result = roofline_model_data.get(str(job_id))
+        if not result:
+            warn(f"No Roofline results for job {job_id}.")
+            continue
+        job = jobs_by_id[job_id]
+        if not job.node_hashes_complete:
+            warn(f"Some node hashes are missing for job {job_id}; "
+                 "its Roofline ceiling cannot be verified.")
+        jobs[str(job_id)] = {
+            "results": result,
+            "node_hashes": sorted(job.node_hashes),
+            "node_hashes_complete": job.node_hashes_complete,
+        }
+    if not jobs:
+        raise ValueError("No Roofline results found.")
     if as_json:
-        output_json_data = {
-            "node_benchmarks": node_hash_benchmarks,
-            "jobs": {},
-        }
-        for job_id, job_data in roofline_model_data.items():
-            output_json_data["jobs"][job_id] = {
-                "results": job_data,
-                "node_hashes": list(job_id_node_hashes[int(job_id)]),
-            }
-        print(json.dumps(output_json_data, indent=3))
-    else:
+        builtins.print(
+            json.dumps(
+                {
+                    "node_benchmarks": node_hash_benchmarks,
+                    "jobs": jobs,
+                },
+                indent=2,
+                allow_nan=False))
+        return
 
-        def flatten_metrics(data: dict[str, Any],
-                            prefix: str | None = None) -> dict:
-            metrics: dict[str, float] = {}
-            for k, v in data.items():
-                full_k = f"{prefix}__{k}" if prefix else k
-                if isinstance(v, dict):
-                    metrics |= flatten_metrics(v, full_k)
-                else:
-                    if isinstance(v, bool) or not isinstance(v, (int, float)):
-                        raise TypeError(
-                            f"Expected numeric value for {full_k}, got {type(v).__name__}"
-                        )
-
-                    metrics[full_k] = v
-            return metrics
-
-        def dict_to_csv_data(data_row: dict, data_csv: dict, index_key: str,
-                             index_value: Any):
-            data_row[index_key] = index_value
-            for k in data_csv:
-                if k not in data_row:
-                    data_row[k] = None  # Ensure row has all columns
-            for k, v in data_row.items():
-                if k not in data_csv:
-                    data_csv[k] = [None] * len(
-                        data_csv[index_key])  # Fill new key
-                data_csv[k].append(v)
-
-        output_csv_data: dict = {
-            "node_hash": [],
-        }
-        for node_hash, benchmarks in node_hash_benchmarks.items():
-            dict_to_csv_data(benchmarks, output_csv_data, "node_hash",
-                             node_hash)
-        print(pd.DataFrame(output_csv_data).to_csv(index=False))
-        output_csv_data = {
-            "job_id": [],
-            "node_hashes": [],
-        }
-        for job_id, job_data in roofline_model_data.items():
-            row_data = flatten_metrics(job_data)
-            row_data["node_hashes"] = (
-                "[" + ",".join(f"'{h}'"
-                               for h in job_id_node_hashes[int(job_id)]) + "]")
-            dict_to_csv_data(row_data, output_csv_data, "job_id", job_id)
-        print(pd.DataFrame(output_csv_data).to_csv(index=False))
+    # One rectangular CSV, not two concatenated tables. Distinguish row types.
+    rows = []
+    for node_hash, benchmarks in sorted(node_hash_benchmarks.items()):
+        rows.append({
+            "record_type": "node",
+            "node_hash": node_hash,
+            "benchmarks": benchmarks
+        })
+    for job_key, job_data in jobs.items():
+        rows.append({
+            "record_type": "job",
+            "job_id": job_key,
+            "node_hashes": json.dumps(job_data["node_hashes"]),
+            "node_hashes_complete": job_data["node_hashes_complete"],
+            "results": job_data["results"]
+        })
+    builtins.print(pd.json_normalize(rows, sep="__").to_csv(index=False),
+                   end="")
 
 
 plotting_app = typer.Typer(help="Plotting commands.")
@@ -670,12 +662,15 @@ def plot_metric(
     job_labels = {}
     if labels_path is not None:
         df = pd.read_csv(labels_path)
-        assert "job" in df.columns and "label" in df.columns, (
-            f"Expected columns job and label in {labels_path}.")
+        if not {"job", "label"}.issubset(df.columns):
+            raise ValueError(
+                f"Expected columns job and label in {labels_path}.")
         job_labels = dict(zip(df["job"].astype(str), df["label"].astype(str)))
 
+    from . import plot
+
     plot.metric(
-        paths=set(input_paths),  # Deduplicate
+        paths=list(dict.fromkeys(input_paths)),
         table=table,
         output_path=output_path,
         show=output_path is None,
@@ -684,7 +679,8 @@ def plot_metric(
         iteration_in_label=True,
         dpi=300,
         figure_scale=figure_scale,
-        job_id_label_mapping=lambda x: job_labels.get(str(x), str(x)),
+        job_id_label_mapping=(lambda x: job_labels.get(str(x), str(x)))
+        if labels_path is not None else None,
         **kwargs,
     )
 
@@ -783,9 +779,12 @@ def plot_roofline_model(
     job_labels = {}
     if labels_path is not None:
         df = pd.read_csv(labels_path)
-        assert "job" in df.columns and "label" in df.columns, (
-            f"Expected columns job and label in {labels_path}.")
+        if not {"job", "label"}.issubset(df.columns):
+            raise ValueError(
+                f"Expected columns job and label in {labels_path}.")
         job_labels = dict(zip(df["job"].astype(str), df["label"].astype(str)))
+
+    from . import plot
 
     plot.roofline_model(
         path=input_path,
@@ -800,7 +799,8 @@ def plot_roofline_model(
         figure_scale=figure_scale,
         plot_cache_bandwidth=plot_cache_bandwidth,
         use_linear_scale=use_linear_scale,
-        job_id_label_mapping=lambda x: job_labels.get(str(x), str(x)),
+        job_id_label_mapping=(lambda x: job_labels.get(str(x), str(x)))
+        if labels_path is not None else None,
         **kwargs,
     )
 
@@ -814,96 +814,100 @@ def __start_job_script(
     job_script_path: Path | str,
     job_name: str | None,
     share_projects_ids: set[str],
-    ci: bool,
     registration_timeout: float = 120.0,
 ) -> int:
-    if registration_timeout <= 0:
-        raise ValueError("Registration timeout must be positive.")
-
+    if not math.isfinite(registration_timeout) or registration_timeout <= 0:
+        raise ValueError("Registration timeout must be positive and finite.")
+    if app.connection is None and os.name == "nt":
+        raise RuntimeError("Submit Slurm jobs on a POSIX host or via SSH.")
     if not app.check_command_exits("sbatch"):
         raise RuntimeError(
-            f"No sbatch executable found. "
-            f"(Is Slurm installed on {app.exec_cmd('hostname')[1]}?)")
-
+            "No sbatch executable found on the submission host.")
     if not app.check_file_exists(job_script_path):
-        raise FileNotFoundError(
-            f"No job script found at this path: {job_script_path}")
+        raise FileNotFoundError(f"No job script found at: {job_script_path}")
 
     sbatch_args = [
-        "sbatch",
-        "--constraint=xbat",
-        "--exclusive",
-        "--wait-all-nodes=1",
-        "--parsable",
+        "sbatch", "--constraint=xbat", "--exclusive", "--wait-all-nodes=1",
+        "--parsable"
     ]
-
     if job_name:
         sbatch_args.append(f"--job-name={job_name}")
+    # Prevent an option-like script filename from being parsed as an option.
+    script = str(job_script_path)
+    if script.startswith("-"):
+        script = "./" + script
+    sbatch_args.append(script)
 
-    sbatch_args.append(str(job_script_path))
-
-    status, stdout, stderr = app.exec_cmd(shlex.join(sbatch_args))
-
-    if status != os.EX_OK:
-        raise RuntimeError((stdout + stderr).strip())
-
-    # Slurm --parsable can return JOBID or JOBID;CLUSTER.
+    try:
+        status, stdout, stderr = app.exec_cmd(shlex.join(sbatch_args))
+    except Exception as exc:
+        raise RuntimeError(
+            "Could not confirm the Slurm submission result. "
+            "Check Slurm before attempting to submit again.") from exc
+    if status != 0:
+        raise RuntimeError(stderr or stdout
+                           or f"sbatch failed (exit {status}).")
     job_id_str = stdout.strip().split(";", 1)[0]
-
     if not job_id_str.isdecimal():
-        raise RuntimeError(f"Slurm returned an invalid job ID: {stdout!r}")
-
+        raise RuntimeError(
+            f"sbatch returned success but an invalid job ID: {stdout!r}. "
+            "Check Slurm before submitting again.")
     job_id = int(job_id_str)
-
-    if not ci:
-        print(f"[italic white]Waiting for XBAT to register "
-              f"Slurm job {job_id}...[/italic white]")
+    # A successful Slurm submission must remain visible even if XBAT fails.
+    warn(f"Slurm job {job_id} submitted; waiting for XBAT registration.",
+         category="Info")
 
     deadline = time.monotonic() + registration_timeout
-    runs: list[BenchmarkRun] = []
     last_error: Exception | None = None
-
-    while time.monotonic() < deadline:
-        try:
-            runs = [
-                run for run in app.api.benchmark_runs.values()
-                if job_id in run.job_ids
-            ]
-        except (requests.ConnectionError, requests.Timeout) as exc:
-            last_error = exc
-
-        if len(runs) > 1:
-            raise RuntimeError(
-                f"Multiple XBAT benchmark runs found for Slurm job {job_id}.")
-
-        if runs:
-            break
-
-        remaining = deadline - time.monotonic()
-
-        if remaining <= 0:
-            break
-
-        try:
-            time.sleep(min(1.0, remaining))
-        except KeyboardInterrupt:
-            raise typer.Abort()
-
-    if not runs:
+    run_number = None
+    try:
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                # The jobs endpoint returns 404 until the new job is accessible.
+                # Requests timeouts are per socket phase, not strict wall-clock.
+                jobs = app.api.get_jobs(
+                    job_ids=[job_id],
+                    timeout=(min(5.0, remaining / 2), min(10.0,
+                                                          remaining / 2)),
+                )
+                matches = [job for job in jobs if job.job_id == job_id]
+                if len(matches) > 1:
+                    raise RuntimeError(
+                        f"Multiple XBAT jobs found for {job_id}.")
+                if matches:
+                    run_number = matches[0].run_number
+                    break
+            except requests.HTTPError as exc:
+                if exc.response is None or exc.response.status_code != 404:
+                    raise
+                last_error = exc
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_error = exc
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(1.0, remaining))
+    except KeyboardInterrupt:
+        warn(f"Stopped waiting; Slurm job {job_id} was not cancelled.")
+        raise typer.Abort()
+    except Exception as exc:
+        raise RuntimeError(
+            f"Slurm job {job_id} was submitted, but registration lookup failed. "
+            "Do not resubmit automatically.") from exc
+    if run_number is None:
         raise TimeoutError(
-            f"Slurm job {job_id} was submitted successfully, "
-            f"but XBAT did not register it within "
-            f"{registration_timeout:.0f} seconds. "
-            f"The Slurm job may still be running.") from last_error
-
-    run_number = runs[0].run_number
+            f"Slurm job {job_id} was submitted, but XBAT registration could "
+            f"not be confirmed within {registration_timeout:g} seconds. "
+            "The job may be queued or running; do not resubmit."
+        ) from last_error
 
     if share_projects_ids:
-        app.api.update_run(
-            run_number,
-            share_projects_ids=share_projects_ids,
-        )
-
+        try:
+            app.api.update_run(run_number,
+                               share_projects_ids=share_projects_ids)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Slurm job {job_id}, XBAT run #{run_number} was created, "
+                "but sharing failed. Update sharing separately.") from exc
     return run_number
 
 
@@ -914,7 +918,12 @@ def __start_config(
     share: bool,
 ) -> int:
     configs: dict[str, Configuration] = app.api.configurations
+    if not configs:
+        raise ValueError("No accessible configurations found.")
     if config_id is None:
+        if not sys.stdin.isatty():
+            raise ValueError(
+                "A configuration ID is required in non-interactive mode.")
         config_id = questionary.select(
             "Select a configuration:",
             choices=[{
@@ -928,8 +937,13 @@ def __start_config(
         raise FileNotFoundError(f"No configuration found with ID: {config_id}")
     config = configs[config_id]
     if share:
-        share_projects_ids.update(p.project_id for p in config.shared_projects)
-        if len(share_projects_ids) == 0:
+        visible_ids = {p.project_id for p in config.shared_projects}
+        share_projects_ids.update(visible_ids)
+        if set(config.shared_project_ids) - visible_ids:
+            warn(
+                "Some configuration projects are not visible; they are not copied."
+            )
+        if not visible_ids:
             warn(
                 "No shared projects found for this benchmark config:",
                 config.name,
@@ -965,7 +979,7 @@ def start(
         float,
         typer.Option(
             "--registration-timeout",
-            help="Maximum time in seconds to wait for XBAT job registration.",
+            help="Time budget in seconds for XBAT job registration.",
         ),
     ] = 120.0,
     share_flag: Annotated[
@@ -998,7 +1012,7 @@ def start(
 
     share_projects_ids: set[str] = set()
     if share_projects:
-        projects_by_name: dict[str, list[Any]] = {}
+        projects_by_name: dict[str, list[Project]] = {}
 
         for project in app.api.projects:
             projects_by_name.setdefault(project.name, []).append(project)
@@ -1018,6 +1032,8 @@ def start(
 
     run_number: int | None = None
     if start_type == StartType.config:
+        if ci and config_id_or_job_script_path is None:
+            raise ValueError("A configuration ID is required with --ci.")
         run_number = __start_config(config_id_or_job_script_path, name,
                                     share_projects_ids, share_flag)
     elif start_type == StartType.job:
@@ -1031,7 +1047,6 @@ def start(
             config_id_or_job_script_path,
             name,
             share_projects_ids,
-            ci,
             registration_timeout,
         )
     else:
@@ -1064,12 +1079,16 @@ def stop(
 ):
     cancel_func = (app.api.cancel_run
                    if stop_type == StopType.runs else app.api.cancel_job)
+    failed = False
     for i in nos_or_ids:
         try:
             cancel_func(i)
         except Exception:
             if not quiet:
                 raise
+            failed = True
+    if failed:
+        raise typer.Exit(1)
 
 
 # TODO Could not yet be tested due to HTTP 403.
@@ -1079,7 +1098,9 @@ def stop(
 def export(
     runs: Annotated[list[int],
                     typer.Argument(help="IDs of benchmark runs to export.")],
-    output_path: Annotated[Path, typer.Argument(help="CSV output path.")],
+    output_path: Annotated[Path,
+                           typer.Argument(
+                               help="Output path of the .tgz archive.")],
     anonymise: Annotated[
         bool,
         typer.Option("--anonymise", "-a", help="Anonymise data on export."
@@ -1116,7 +1137,7 @@ def gui(
         Option("--job", "-j", help="Job for which to open the benchmark run."),
     ] = None,
 ):
-    url = f"http://localhost:{app.local_port}" if app.connection else app.base_url
+    url = app.base_url
     if run and job:
         print(
             "[bold yellow]Warning![/bold yellow]",
@@ -1126,55 +1147,35 @@ def gui(
     if run:
         validate_access_token()
         if run not in app.api.benchmark_runs:
-            raise FileNotFoundError("No benchmark run #{run} found.")
+            raise FileNotFoundError(f"No benchmark run #{run} found.")
     elif job:
         validate_access_token()
         jobs = app.api.get_jobs(job_ids=[job])
         if len(jobs) == 0:
-            raise FileNotFoundError("No job {job} found.")
+            raise FileNotFoundError(f"No job {job} found.")
         run = jobs[0].run_number
     if run:
         if not url.endswith("/"):
             url += "/"
         url += f"benchmarks/{run}"
 
-    def can_open_url() -> bool:
-        if sys.platform.startswith("linux"):
-            display = os.environ.get("DISPLAY")
-            wayland = os.environ.get("WAYLAND_DISPLAY")
-            if not (display or wayland):
-                # No GUI environment detected
-                return False
-        for browser_name in [
-                None,
-                "firefox",
-                "mozilla",
-                "netscape",
-                "safari",
-                "chrome",
-                "chromium",
-                "opera",
-                "edge",
-        ]:
-            try:
-                browser = (webbrowser.get(browser_name)
-                           if browser_name else webbrowser.get())
-                if not isinstance(browser, webbrowser.BackgroundBrowser):
-                    return True
-            except webbrowser.Error:
-                pass
-        return False
-
-    if can_open_url():
-        webbrowser.open(url)
+    has_display = (not sys.platform.startswith("linux") or bool(
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")))
+    opened = False
+    if has_display:
         try:
-            time.sleep(3)
-        except KeyboardInterrupt:
-            raise typer.Abort()
+            opened = webbrowser.open(url)
+        except webbrowser.Error:
+            pass
+    if opened:
         print("Web UI opened at", url)
     else:
-        print("Web UI running at", url)
+        print("Web UI available at", url)
     if app.connection:
+        if not sys.stdin.isatty():
+            raise ValueError(
+                "An interactive terminal is required to keep the SSH tunnel open."
+            )
         input("(Press enter to shut down)")
 
 
