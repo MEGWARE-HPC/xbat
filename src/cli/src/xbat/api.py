@@ -378,7 +378,6 @@ class Api:
         run_ids: list[int] | None = None,
         job_ids: list[int] | None = None,
     ) -> list[Job]:
-        jobs_url = f"{self.__api_url}/jobs?short=true"
         if run_ids is not None and job_ids is not None:
             raise ValueError("Specify either run_ids or job_ids, not both.")
 
@@ -387,13 +386,16 @@ class Api:
 
         if job_ids is not None and not job_ids:
             return []
-        params = {"short": "true"}
+
+        jobs_url = f"{self.__api_url}/jobs"
+
+        params: dict[str, Any] = {"short": "true"}
 
         if run_ids is not None:
-            params["runNrs"] = ",".join(map(str, run_ids))
+            params["runNrs"] = run_ids
 
         if job_ids is not None:
-            params["jobIds"] = ",".join(map(str, job_ids))
+            params["jobIds"] = job_ids
 
         headers = self.__headers_accept(
             "application/json") | self.__headers_auth

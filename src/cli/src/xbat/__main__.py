@@ -87,8 +87,10 @@ class App(typer.Typer):
                 os.EX_OK == self.exec_cmd(f"where {command}")[0])
 
     def check_file_exists(self, path: Path | str) -> bool:
-        return os.EX_OK == self.exec_cmd(
-            f"test -f -- {shlex.quote(str(path))}")[0]
+        if self.connection is None:
+            return Path(path).is_file()
+
+        return self.exec_cmd(f"test -f {shlex.quote(str(path))}")[0] == 0
 
 
 app = App(
@@ -293,19 +295,15 @@ def ls(
     configs = app.api.configurations
 
     def get_config(run: BenchmarkRun) -> tuple[str, str]:
-        config = configs.get(run.config_id or "")
-
-        config_name = (run.config_name or (config.name if config else None)
-                       or "N/A")
-
-        return run.config_id or "N/A", config_name
+        return (run.config_id or "N/A", run.config_name or "N/A")
 
     if filter_config:
         needle = filter_config.casefold()
 
         runs = [
-            run for run in runs if (run.config_id == filter_config
-                                    or get_config(run)[1].casefold() == needle)
+            run for run in runs if run.config_id == filter_config or (
+                run.config_name is not None
+                and run.config_name.casefold() == needle)
         ]
     columns = ["run", "name", "config", "config_name", "issuer", "run_state"]
     job_variant_state: dict[int, tuple[str, str]] = {}
