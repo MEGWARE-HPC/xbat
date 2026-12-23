@@ -183,6 +183,7 @@
             "stack_min_level": "node",
             "stacked": false,
             "unit": "%",
+            "averageZeros": true,
             "description": "CPU kernel/system activity",
             "uri": "cpu#cpu-usage"
         },

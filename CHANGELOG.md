@@ -40,6 +40,7 @@ This release contains many breaking changes and improvements. Please refer to th
 
 ### Fixed
 
+- CPU usage of jobs alternating between the usage of the whole node and the average of the busy threads only, as the aggregation level was chosen in an undefined order and idle threads were left out of averages
 - improved stability for import and export of large benchmarks
 - interval setting for CLI not being applied correctly
 - scaling of peak values for lower levels (#201)

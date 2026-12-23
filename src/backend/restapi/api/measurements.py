@@ -43,7 +43,7 @@ LEVEL_MAPPING = {
 }
 
 # Bump whenever the meaning of cached metric responses changes.
-METRIC_UNIT_CACHE_VERSION = "likwid-units-v3"
+METRIC_UNIT_CACHE_VERSION = "likwid-units-v4"
 
 VALID_NODE = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 
@@ -60,12 +60,16 @@ def get_metric_tables():
 METRIC_TABLES = get_metric_tables()
 
 
-# TODO sorting
 def next_lower_aggregate(aggregates, level):
-    for aggregate in aggregates:
-        if LEVEL_MAPPING[aggregate] < LEVEL_MAPPING[level]:
-            return aggregate
-    return None
+    """
+    Highest stored level below the requested one. The stored levels come from
+    an unordered query, so the first match would depend on the database.
+    """
+    lower = [
+        aggregate for aggregate in aggregates if aggregate in LEVEL_MAPPING
+        and LEVEL_MAPPING[aggregate] < LEVEL_MAPPING[level]
+    ]
+    return max(lower, key=LEVEL_MAPPING.get) if lower else None
 
 
 def get_hightest_level(levels):
@@ -198,14 +202,18 @@ def _create_query(jobId: int,
                   type: str = "avg",
                   capture_start=None,
                   capture_end=None,
-                  value: str = "value") -> str:
+                  value: str = "value",
+                  average_zeros: bool = False) -> str:
     """
     :param value: SQL expression of the measured value, see legacy_units
+    :param average_zeros: include zero values in averages
     """
 
     value_calculation = f"SUM({value})"
 
-    if type == "avg":
+    if type == "avg" and average_zeros:
+        value_calculation = f"AVG({value})"
+    elif type == "avg":
         # filter zero values to not distort average  (e.g. for cpu frequency)
         # this is required as LIKWID sometimes reports NaN values on unused (inactive) cores which we substitute with 0
         value_calculation = f"COALESCE(AVG(CASE WHEN value != 0 THEN {value} END), 0)"
@@ -363,7 +371,8 @@ async def calculate_metrics(jobId, group, metric, level, node, deciles):
         queries.append(
             _create_query(jobId, source_table, level, filter_level, node,
                           aggregation_type, capture_start, capture_end,
-                          value_expression(source_table, canonical_nodes)))
+                          value_expression(source_table, canonical_nodes),
+                          metricMeta.get("averageZeros", False)))
 
         available_metric_tables.append(metric_table)
 
