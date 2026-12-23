@@ -126,18 +126,24 @@ class Api:
         instance_label: str,
         base_url: str,
         version: str,
+        access_token: str | None = None,
+        *,
+        verify_ssl: bool = True,
     ) -> None:
         self.__instance_label = instance_label
-        self.__base_url = base_url
-        host = urlparse(self.__base_url).hostname
-        assert host
-        self.__host = host
+        self.__base_url = base_url.rstrip("/")
+
+        parsed = urlparse(self.__base_url)
+
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("An HTTP(S) base URL is required.")
+
         self.__token_url = f"{self.__base_url}/oauth/token"
         self.__api_version = version
         self.__api_url = f"{self.__base_url}/api/{self.__api_version}"
         self.__keyring_system = "xbat_cli"
-        self.__verify_ssl = self.__host != "localhost"
-        self.__access_token: str | None = None
+        self.__verify_ssl = verify_ssl
+        self.__access_token = access_token
 
     def __headers_accept(self, mime_type: str) -> dict[str, str]:
         return {"accept": mime_type}

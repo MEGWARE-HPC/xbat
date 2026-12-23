@@ -422,29 +422,44 @@ def pull(
         ),
     ] = False,
 ):
-    if not runs:
-        raise ValueError(
-            "No finished benchmark runs with available jobs were found.")
 
     if output_path is None:
         output_path = Path().absolute()
     file_format = "json" if as_json else "csv"
     if job_id is None:
-        runs = app.api.benchmark_runs
-        for k in list(runs):
-            if runs[k].state != "done":
-                del runs[k]
+        runs = {
+            number: run
+            for number, run in app.api.benchmark_runs.items()
+            if run.state == "done"
+        }
+
+        if not runs:
+            raise ValueError("No finished benchmark runs found.")
+
         jobs = {}
-        for job in app.api.get_jobs(run_ids=[r for r in runs]):
-            run = runs[job.run_number]
+
+        for job in app.api.get_jobs(run_ids=list(runs)):
+            run = runs.get(job.run_number)
+
+            if run is None:
+                continue
+
             label = run.name
+
             if run.config_name:
-                label += " ["
-                label += run.config_name
-                if job.variant:
-                    label += f" ({job.variant})"
-                label += "]"
+                label += f" [{run.config_name}]"
+
+            if job.variant:
+                label += f" ({job.variant})"
+
             jobs[job.job_id] = label
+
+        if not jobs:
+            raise ValueError("No jobs found in finished benchmark runs.")
+
+        if not sys.stdin.isatty():
+            raise ValueError("--job-id is required in non-interactive mode.")
+
         job_id = questionary.select(
             "Select a job ID:",
             choices=[{
@@ -452,7 +467,8 @@ def pull(
                 "value": k
             } for k, v in jobs.items()],
         ).ask()
-        if not job_id:
+
+        if job_id is None:
             raise typer.Abort()
     if output_path.is_dir():
         metric_fmtd = str(metric)
