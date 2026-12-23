@@ -148,6 +148,50 @@ class Api:
     def __headers_accept(self, mime_type: str) -> dict[str, str]:
         return {"accept": mime_type}
 
+    def _write_download(
+        response: requests.Response,
+        output_path: Path,
+        progress_callback: Callable[[float], None] | None = None,
+        *,
+        validate_json: bool = False,
+    ) -> Path:
+        total = int(response.headers.get("content-length", 0))
+        downloaded = 0
+        temp_path: Path | None = None
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    dir=output_path.parent,
+                    delete=False,
+            ) as handle:
+                temp_path = Path(handle.name)
+
+                for chunk in response.iter_content(chunk_size=8192):
+                    if not chunk:
+                        continue
+
+                    handle.write(chunk)
+                    downloaded += len(chunk)
+
+                    if progress_callback and total:
+                        progress_callback(min(downloaded / total, 1.0))
+
+            if validate_json:
+                with temp_path.open(encoding="utf-8") as handle:
+                    json.load(handle)
+
+            if progress_callback:
+                progress_callback(1.0)
+
+            temp_path.replace(output_path)
+
+            return output_path
+
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
     @_localhost_suppress_security_warning
     def authorize(self, user: str, password: str,
                   update_keystore: bool) -> str:
