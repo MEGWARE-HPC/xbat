@@ -9,9 +9,9 @@
 
 ## Development
 
-+ Upgrade dependencies by running `uv sync --upgrade` and `uv lock --upgrade`.
-+ Run `uvx ruff check --fix` and `uvx ruff format .` to reformat the code.
-+ Use `uv run mypy ./src/` to perform static type checking.
+- Upgrade dependencies by running `uv sync --upgrade` and `uv lock --upgrade`.
+- Run `uvx ruff check --fix` and `uvx ruff format .` to reformat the code.
+- Use `uv run mypy ./src/` to perform static type checking.
 
 ## Installation
 
@@ -51,5 +51,5 @@ export XBAT_ACCESS_TOKEN=$(
     XBAT_PASS=${{ secrets.XbatPassword }} \
     xbat login --ci
 )
-xbat pull --quiet 249755 measurements.csv
+xbat pull --job-id 249755 --output-path measurements.csv
 ```
