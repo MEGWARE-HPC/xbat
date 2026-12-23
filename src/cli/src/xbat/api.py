@@ -12,11 +12,9 @@ from typing import Any, TypeVar, cast
 from urllib.parse import urlparse
 
 import keyring
-import keyring.backend
 import requests
 import urllib3
 from keyring.errors import NoKeyringError
-from keyrings.alt.file import PlaintextKeyring  # type: ignore[import-untyped]
 
 DEFAULT_REQUEST_TIMEOUT = (5, 30)
 DOWNLOAD_REQUEST_TIMEOUT = (5, 300)
@@ -140,30 +138,6 @@ class Api:
         self.__keyring_system = "xbat_cli"
         self.__verify_ssl = self.__host != "localhost"
         self.__access_token: str | None = None
-        self.__init_noninteractive_keyring()
-
-    def __init_noninteractive_keyring(self):
-        old_umask = os.umask(0o077)  # Ensure restricted access to keyring file
-        unsuitable_backends = {
-            "FailKeyring",
-            "ChainerBackend",
-            "PlaintextKeyring",  # Only explicit fallback
-            "CryptFileKeyring",  # Interactive only
-        }
-        try:
-            has_suitable = False
-            for backend in keyring.backend.get_all_keyring():
-                name = backend.__class__.__name__
-                priority = getattr(backend, "priority", 0)
-                if name not in unsuitable_backends and priority > 0:
-                    has_suitable = True
-                    break
-            if not has_suitable:
-                keyring.set_keyring(PlaintextKeyring())
-                return True
-            return False
-        finally:
-            os.umask(old_umask)
 
     def __headers_accept(self, mime_type: str) -> dict[str, str]:
         return {"accept": mime_type}
@@ -194,8 +168,10 @@ class Api:
             try:
                 keyring.set_password(self.__keyring_system,
                                      self.__instance_label, access_token)
-            except NoKeyringError:
-                raise AccessTokenError("Could not store access token.")
+            except NoKeyringError as exc:
+                raise AccessTokenError(
+                    "No secure keyring backend is available. "
+                    "Use XBAT_ACCESS_TOKEN or xbat login --ci.") from exc
         return access_token
 
     def __load_access_token(self) -> str:

@@ -4,6 +4,7 @@ import importlib
 import os
 import shutil
 import sys
+import subprocess
 from pathlib import Path
 
 
@@ -25,9 +26,10 @@ def main():
         args = ["uv", "run", Path(__file__).name] + sys.argv[1:]
         os.execvp(args[0], args)
 
-    status = os.system("uv sync")
-    if status != os.EX_OK:
-        return os.exit(status)
+    result = subprocess.run([uv_path, "sync"], cwd=project_root, check=False)
+
+    if result.returncode != 0:
+        sys.exit(result.returncode)
 
     toml = importlib.import_module("tomllib")
     pyproject_path = project_root / "pyproject.toml"
@@ -64,8 +66,8 @@ def main():
         "--onefile",
         "--follow-imports",
         f"--output-dir={project_root / 'dist'}",
-        "--python-flag=-m",
-        script_path.parent,
+        "--output-filename=xbat.bin",
+        script_path,
     ]
 
     os.execvp(cmd[0], cmd)
