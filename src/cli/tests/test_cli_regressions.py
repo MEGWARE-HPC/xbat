@@ -42,10 +42,6 @@ cli_module = importlib.import_module("xbat.cli")
 cli_app = cli_module.app
 
 
-def test_max_ids_per_request_is_publicly_exported(self):
-    self.assertEqual(MAX_IDS_PER_REQUEST, 100)
-
-
 def make_response(data=None, *, status=200, headers=None, chunks=()):
     """Build a requests.Response-compatible mock, including context manager support."""
     result = MagicMock(spec=requests.Response)
@@ -66,6 +62,9 @@ def make_response(data=None, *, status=200, headers=None, chunks=()):
 
 
 class ApiClientTests(unittest.TestCase):
+
+    def test_max_ids_per_request_is_publicly_exported(self):
+        self.assertEqual(MAX_IDS_PER_REQUEST, 100)
 
     def test_request_uses_shared_session_headers_timeout_and_api_url(self):
         session = MagicMock(spec=requests.Session)
