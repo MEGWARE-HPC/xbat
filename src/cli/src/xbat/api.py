@@ -15,6 +15,7 @@ from keyring.errors import KeyringError
 
 DEFAULT_REQUEST_TIMEOUT = (5, 30)
 DOWNLOAD_REQUEST_TIMEOUT = (5, 300)
+MAX_IDS_PER_REQUEST = 100
 
 
 class AccessTokenError(Exception):
@@ -421,16 +422,17 @@ class Api:
         if job_ids is not None and not job_ids:
             return []
         ids = run_ids if run_ids is not None else job_ids
-        if ids is not None and len(ids) > 100:
+        if ids is not None and len(ids) > MAX_IDS_PER_REQUEST:
             # Bound URL size when listing large numbers of runs or jobs.
             unique_ids = list(dict.fromkeys(ids))
             return [
-                job for offset in range(0, len(unique_ids), 100)
+                job
+                for offset in range(0, len(unique_ids), MAX_IDS_PER_REQUEST)
                 for job in self.get_jobs(
-                    run_ids=unique_ids[offset:offset +
-                                       100] if run_ids is not None else None,
-                    job_ids=unique_ids[offset:offset +
-                                       100] if job_ids is not None else None,
+                    run_ids=unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
+                    if run_ids is not None else None,
+                    job_ids=unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
+                    if job_ids is not None else None,
                     timeout=timeout,
                 )
             ]
@@ -525,17 +527,25 @@ class Api:
         return grouped_metrics
 
     def get_job_roofline(self, job_ids: list[int]) -> dict[str, dict]:
-        roofline_model_data_url = f"{self.__api_url}/metrics/roofline?jobIds={','.join([str(i) for i in job_ids])}"
+        unique_ids = list(dict.fromkeys(job_ids))
+        if not unique_ids:
+            return {}
+        url = f"{self.__api_url}/metrics/roofline"
         headers = self.__headers_accept(
             "application/json") | self.__headers_auth
-        response = requests.get(
-            roofline_model_data_url,
-            headers=headers,
-            verify=self.__verify_ssl,
-            timeout=DOWNLOAD_REQUEST_TIMEOUT,
-        )
-        response.raise_for_status()
-        return response.json()["data"]
+        result: dict[str, dict] = {}
+        for offset in range(0, len(unique_ids), MAX_IDS_PER_REQUEST):
+            batch = unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
+            response = requests.get(
+                url,
+                headers=headers,
+                params={"jobIds": ",".join(map(str, batch))},
+                verify=self.__verify_ssl,
+                timeout=DOWNLOAD_REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+            result.update(response.json()["data"])
+        return result
 
     def cancel_job(self, job_id: int) -> None:
         cancelation_url = f"{self.__api_url}/slurm/jobs/{job_id}/cancel"
