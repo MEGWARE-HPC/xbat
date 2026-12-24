@@ -61,10 +61,13 @@ def make_response(data=None, *, status=200, headers=None, chunks=()):
     return result
 
 
-class ApiClientTests(unittest.TestCase):
+class ApiPublicApiTests(unittest.TestCase):
 
     def test_max_ids_per_request_is_publicly_exported(self):
         self.assertEqual(MAX_IDS_PER_REQUEST, 100)
+
+
+class ApiClientTests(unittest.TestCase):
 
     def test_request_uses_shared_session_headers_timeout_and_api_url(self):
         session = MagicMock(spec=requests.Session)
@@ -328,13 +331,20 @@ class ApiTests(unittest.TestCase):
         self.request.return_value = make_response({"data": []})
 
         self.assertEqual(self.api.get_jobs(job_ids=list(range(1, 202))), [])
-        self.assertEqual(self.request.call_count, 3)
+
+        calls = self.request.call_args_list
+
+        self.assertEqual(len(calls), 3)
+
+        batches = [call.kwargs["params"]["jobIds"] for call in calls]
+
         self.assertEqual(
+            batches,
             [
-                len(call.kwargs["params"]["jobIds"])
-                for call in self.request.call_args_list
+                list(range(1, 101)),
+                list(range(101, 201)),
+                [201],
             ],
-            [100, 100, 1],
         )
 
     def test_jobs_optional_fields_and_node_hash_completeness(self):

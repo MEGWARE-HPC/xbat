@@ -37,20 +37,19 @@ class JobService:
 
         if ids is not None and len(ids) > MAX_IDS_PER_REQUEST:
             unique_ids = list(dict.fromkeys(ids))
+            jobs: list[Job] = []
 
-            return [
-                job for offset in range(
-                    0,
-                    len(unique_ids),
-                    MAX_IDS_PER_REQUEST,
-                ) for job in self.get_jobs(
-                    run_ids=(unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
-                             if run_ids is not None else None),
-                    job_ids=(unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
-                             if job_ids is not None else None),
-                    timeout=timeout,
-                )
-            ]
+            for offset in range(0, len(unique_ids), MAX_IDS_PER_REQUEST):
+                batch_ids = unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
+
+                jobs.extend(
+                    self.get_jobs(
+                        run_ids=batch_ids if run_ids is not None else None,
+                        job_ids=batch_ids if job_ids is not None else None,
+                        timeout=timeout,
+                    ))
+
+            return jobs
 
         params: dict[str, Any] = {
             "short": "true",
