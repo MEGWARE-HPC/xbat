@@ -33,6 +33,7 @@ from xbat.api import (
     MeasurementLevel,
 )
 from xbat.api.downloads import write_download
+import xbat.api as api_module
 
 # The CLI entry point only exports ``app``. Runtime objects such as Api,
 # Connection and the callback ``main`` live in xbat.app.
@@ -65,6 +66,7 @@ class ApiPublicApiTests(unittest.TestCase):
 
     def test_max_ids_per_request_is_publicly_exported(self):
         self.assertEqual(MAX_IDS_PER_REQUEST, 100)
+        self.assertIn("MAX_IDS_PER_REQUEST", api_module.__all__)
 
 
 class ApiClientTests(unittest.TestCase):
@@ -631,6 +633,35 @@ class ApiTests(unittest.TestCase):
             write_download(fake, path)
 
             self.assertIn("decoded payload", path.read_text(encoding="utf-8"))
+
+    def test_run_ids_are_batched_at_maximum_ids_per_request(self):
+        self.request.return_value = make_response({"data": []})
+        self.assertEqual(
+            self.api.get_jobs(run_ids=list(range(1, 202))),
+            [],
+        )
+        calls = self.request.call_args_list
+        self.assertEqual(len(calls), 3)
+        batches = [call.kwargs["params"]["runNrs"] for call in calls]
+        self.assertEqual(
+            batches,
+            [
+                list(range(1, 101)),
+                list(range(101, 201)),
+                [201],
+            ],
+        )
+
+    def test_jobs_are_deduplicated_before_batching(self):
+        job_ids = list(range(1, 101)) + [1]
+        self.request.return_value = make_response({"data": []})
+        self.assertEqual(self.api.get_jobs(job_ids=job_ids), [])
+        calls = self.request.call_args_list
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            calls[0].kwargs["params"]["jobIds"],
+            list(range(1, 101)),
+        )
 
 
 class CommandTests(unittest.TestCase):
