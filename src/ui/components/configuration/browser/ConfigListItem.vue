@@ -36,7 +36,11 @@
                         divided
                         variant="text"
                         density="compact"
-                        v-if="isHovering && userLevel >= UserLevelEnum.user"
+                        v-if="
+                            isHovering &&
+                            (userLevel === UserLevelEnum.user ||
+                                userLevel >= UserLevelEnum.manager)
+                        "
                         class="sb-action-group"
                     >
                         <v-btn
@@ -64,6 +68,8 @@
 <script setup>
 import { computed } from "vue";
 
+import { canManageConfiguration } from "~/utils/configurationPermissions";
+
 const props = defineProps({
     id: { type: String, required: true },
     doc: { type: Object, required: true },
@@ -82,13 +88,16 @@ const rowStyle = computed(() => ({
     "--sb-indent": `${props.depth * INDENT}px`
 }));
 
-const canDelete = computed(() => {
-    const owner = props.doc?.misc?.owner;
-    return (
-        (owner && owner === props.user.user_name) ||
-        props.userLevel > props.UserLevelEnum.user
-    );
-});
+const permissionContext = computed(() => ({
+    userName: props.user?.user_name || "",
+    userLevel: props.userLevel,
+    UserLevelEnum: props.UserLevelEnum,
+    userProjects: props.user?.projects || []
+}));
+
+const canDelete = computed(() =>
+    canManageConfiguration(props.doc, permissionContext.value)
+);
 </script>
 
 <style lang="scss" scoped>

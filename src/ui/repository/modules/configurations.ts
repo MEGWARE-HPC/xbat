@@ -61,11 +61,11 @@ class ConfigurationModule extends FetchFactory {
         );
     }
 
-    async delete(id: number) {
+    async delete(id: string) {
         return this.call("DELETE", `${this.RESOURCE}/${id}`, undefined);
     }
 
-    async put(id: number, payload: ConfigurationDoc) {
+    async put(id: string, payload: ConfigurationDoc) {
         return this.call<ConfigurationDoc>(
             "PUT",
             `${this.RESOURCE}/${id}`,
