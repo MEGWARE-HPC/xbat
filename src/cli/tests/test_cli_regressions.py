@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 
 from xbat import plot
 from xbat.api import (
+    MAX_IDS_PER_REQUEST,
     AccessTokenError,
     Api,
     ApiClient,
@@ -39,6 +40,10 @@ app_module = importlib.import_module("xbat.app")
 jobs_module = importlib.import_module("xbat.commands.jobs")
 cli_module = importlib.import_module("xbat.cli")
 cli_app = cli_module.app
+
+
+def test_max_ids_per_request_is_publicly_exported(self):
+    self.assertEqual(MAX_IDS_PER_REQUEST, 100)
 
 
 def make_response(data=None, *, status=200, headers=None, chunks=()):
@@ -142,13 +147,6 @@ class ApiClientTests(unittest.TestCase):
         for url in invalid_urls:
             with self.subTest(url=url), self.assertRaises(ValueError):
                 ApiClient(url, "v1", "token")
-
-    # def test_rejects_non_http_base_url(self):
-    #     with self.assertRaises(ValueError):
-    #         ApiClient("ftp://xbat.example", "v1", "token")
-
-    #     with self.assertRaises(ValueError):
-    #         ApiClient("https:///missing-host", "v1", "token")
 
     def test_rejects_empty_api_version(self):
         with self.assertRaises(ValueError):
@@ -1146,6 +1144,35 @@ class AppLifecycleTests(unittest.TestCase):
             result = app()
 
         self.assertEqual(result, "success")
+
+        api.close.assert_called_once()
+        forward_ctx.close.assert_called_once()
+        connection.close.assert_called_once()
+
+        self.assertIsNone(app._api)
+        self.assertIsNone(app.forward_ctx)
+        self.assertIsNone(app.connection)
+
+    def test_app_closes_resources_when_command_raises(self):
+        app = app_module.App()
+
+        api = Mock()
+        forward_ctx = Mock()
+        connection = Mock()
+
+        app._api = api
+        app.forward_ctx = forward_ctx
+        app.connection = connection
+
+        with (
+                patch.object(
+                    app_module.typer.Typer,
+                    "__call__",
+                    side_effect=RuntimeError("Command failed"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "Command failed"),
+        ):
+            app()
 
         api.close.assert_called_once()
         forward_ctx.close.assert_called_once()
