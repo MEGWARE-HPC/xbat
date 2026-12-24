@@ -4,7 +4,6 @@ from .projects import ProjectService
 
 
 class ConfigurationService:
-
     def __init__(
         self,
         client: ApiClient,
@@ -36,7 +35,8 @@ class ConfigurationService:
             shared_project_ids = list(config_data.get("sharedProjects") or [])
 
             shared_projects = [
-                projects[project_id] for project_id in shared_project_ids
+                projects[project_id]
+                for project_id in shared_project_ids
                 if project_id in projects
             ]
 

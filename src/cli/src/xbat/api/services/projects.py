@@ -3,7 +3,6 @@ from ..models import Project
 
 
 class ProjectService:
-
     def __init__(self, client: ApiClient) -> None:
         self.client = client
 
@@ -19,5 +18,6 @@ class ProjectService:
             Project(
                 project_id=project["_id"],
                 name=project["name"],
-            ) for project in response.json()["data"]
+            )
+            for project in response.json()["data"]
         ]

@@ -5,7 +5,6 @@ from ..client import ApiClient
 
 
 class NodeService:
-
     def __init__(self, client: ApiClient) -> None:
         self.client = client
 
@@ -14,8 +13,7 @@ class NodeService:
         node_hashes: Iterable[str] | None = None,
     ) -> dict[str, dict[str, Any]]:
 
-        hashes = (sorted(set(node_hashes))
-                  if node_hashes is not None else None)
+        hashes = sorted(set(node_hashes)) if node_hashes is not None else None
 
         if hashes == []:
             return {}
@@ -23,9 +21,7 @@ class NodeService:
         response = self.client.request(
             "GET",
             "nodes",
-            params=({
-                "node_hashes": hashes
-            } if hashes is not None else None),
+            params=({"node_hashes": hashes} if hashes is not None else None),
         )
 
         response.raise_for_status()

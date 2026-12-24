@@ -20,7 +20,9 @@ from ..app import app, handle_errors, require_valid_access_token, warn
 @app.command(help="Show the output and error of a job.")
 @handle_errors
 @require_valid_access_token()
-def log(job: Annotated[int, typer.Argument(help="ID of the finished job.")], ):
+def log(
+    job: Annotated[int, typer.Argument(help="ID of the finished job.")],
+):
     stdout, stderr = app.api.get_job_output(job)
     if not stdout and not stderr:
         raise FileNotFoundError(f"No output or error found for job {job}.")
@@ -48,14 +50,16 @@ def __start_job_script(
     if app.connection is None and os.name == "nt":
         raise RuntimeError("Submit Slurm jobs on a POSIX host or via SSH.")
     if not app.check_command_exits("sbatch"):
-        raise RuntimeError(
-            "No sbatch executable found on the submission host.")
+        raise RuntimeError("No sbatch executable found on the submission host.")
     if not app.check_file_exists(job_script_path):
         raise FileNotFoundError(f"No job script found at: {job_script_path}")
 
     sbatch_args = [
-        "sbatch", "--constraint=xbat", "--exclusive", "--wait-all-nodes=1",
-        "--parsable"
+        "sbatch",
+        "--constraint=xbat",
+        "--exclusive",
+        "--wait-all-nodes=1",
+        "--parsable",
     ]
     if job_name:
         sbatch_args.append(f"--job-name={job_name}")
@@ -70,19 +74,21 @@ def __start_job_script(
     except Exception as exc:
         raise RuntimeError(
             "Could not confirm the Slurm submission result. "
-            "Check Slurm before attempting to submit again.") from exc
+            "Check Slurm before attempting to submit again."
+        ) from exc
     if status != 0:
-        raise RuntimeError(stderr or stdout
-                           or f"sbatch failed (exit {status}).")
+        raise RuntimeError(stderr or stdout or f"sbatch failed (exit {status}).")
     job_id_str = stdout.strip().split(";", 1)[0]
     if not job_id_str.isdecimal():
         raise RuntimeError(
             f"sbatch returned success but an invalid job ID: {stdout!r}. "
-            "Check Slurm before submitting again.")
+            "Check Slurm before submitting again."
+        )
     job_id = int(job_id_str)
     # A successful Slurm submission must remain visible even if XBAT fails.
-    warn(f"Slurm job {job_id} submitted; waiting for XBAT registration.",
-         category="Info")
+    warn(
+        f"Slurm job {job_id} submitted; waiting for XBAT registration.", category="Info"
+    )
 
     deadline = time.monotonic() + registration_timeout
     last_error: Exception | None = None
@@ -94,13 +100,11 @@ def __start_job_script(
                 # Requests timeouts are per socket phase, not strict wall-clock.
                 jobs = app.api.get_jobs(
                     job_ids=[job_id],
-                    timeout=(min(5.0, remaining / 2), min(10.0,
-                                                          remaining / 2)),
+                    timeout=(min(5.0, remaining / 2), min(10.0, remaining / 2)),
                 )
                 matches = [job for job in jobs if job.job_id == job_id]
                 if len(matches) > 1:
-                    raise RuntimeError(
-                        f"Multiple XBAT jobs found for {job_id}.")
+                    raise RuntimeError(f"Multiple XBAT jobs found for {job_id}.")
                 if matches:
                     run_number = matches[0].run_number
                     break
@@ -119,7 +123,8 @@ def __start_job_script(
     except Exception as exc:
         raise RuntimeError(
             f"Slurm job {job_id} was submitted, but registration lookup failed. "
-            "Do not resubmit automatically.") from exc
+            "Do not resubmit automatically."
+        ) from exc
     if run_number is None:
         raise TimeoutError(
             f"Slurm job {job_id} was submitted, but XBAT registration could "
@@ -129,12 +134,12 @@ def __start_job_script(
 
     if share_projects_ids:
         try:
-            app.api.update_run(run_number,
-                               share_projects_ids=share_projects_ids)
+            app.api.update_run(run_number, share_projects_ids=share_projects_ids)
         except Exception as exc:
             raise RuntimeError(
                 f"Slurm job {job_id}, XBAT run #{run_number} was created, "
-                "but sharing failed. Update sharing separately.") from exc
+                "but sharing failed. Update sharing separately."
+            ) from exc
     return run_number
 
 
@@ -149,14 +154,10 @@ def __start_config(
         raise ValueError("No accessible configurations found.")
     if config_id is None:
         if not sys.stdin.isatty():
-            raise ValueError(
-                "A configuration ID is required in non-interactive mode.")
+            raise ValueError("A configuration ID is required in non-interactive mode.")
         config_id = questionary.select(
             "Select a configuration:",
-            choices=[{
-                "name": f"{k} {v}",
-                "value": k
-            } for k, v in configs.items()],
+            choices=[{"name": f"{k} {v}", "value": k} for k, v in configs.items()],
         ).ask()
         if not config_id:
             raise typer.Abort()
@@ -167,9 +168,7 @@ def __start_config(
         visible_ids = {p.project_id for p in config.shared_projects}
         share_projects_ids.update(visible_ids)
         if set(config.shared_project_ids) - visible_ids:
-            warn(
-                "Some configuration projects are not visible; they are not copied."
-            )
+            warn("Some configuration projects are not visible; they are not copied.")
         if not visible_ids:
             warn(
                 "No shared projects found for this benchmark config:",
@@ -182,17 +181,20 @@ def __start_config(
     )
 
 
-@app.command(
-    help="Start a benchmark run using a config ID or Slurm job script path.")
+@app.command(help="Start a benchmark run using a config ID or Slurm job script path.")
 @handle_errors
 @require_valid_access_token()
 def start(
     start_type: Annotated[StartType, typer.Argument()] = StartType.config,
     config_id_or_job_script_path: Annotated[
         str | None,
-        typer.Argument(help=("The config ID" +
-                             " or the path to a Slurm script on the cluster" +
-                             " to execute as a benchmark run.")),
+        typer.Argument(
+            help=(
+                "The config ID"
+                + " or the path to a Slurm script on the cluster"
+                + " to execute as a benchmark run."
+            )
+        ),
     ] = None,
     name: Annotated[
         str | None,
@@ -222,8 +224,7 @@ def start(
         typer.Option(
             "--share-project",
             "-p",
-            help=
-            "Explicitly share the benchmark run with these projects by name.",
+            help="Explicitly share the benchmark run with these projects by name.",
         ),
     ] = None,
     ci: Annotated[
@@ -253,7 +254,8 @@ def start(
             if len(matches) > 1:
                 raise ValueError(
                     f"Project name '{project_name}' is ambiguous. "
-                    "Please use a unique project name.")
+                    "Please use a unique project name."
+                )
 
             share_projects_ids.add(matches[0].project_id)
 
@@ -261,15 +263,14 @@ def start(
     if start_type == StartType.config:
         if ci and config_id_or_job_script_path is None:
             raise ValueError("A configuration ID is required with --ci.")
-        run_number = __start_config(config_id_or_job_script_path, name,
-                                    share_projects_ids, share_flag)
+        run_number = __start_config(
+            config_id_or_job_script_path, name, share_projects_ids, share_flag
+        )
     elif start_type == StartType.job:
         if config_id_or_job_script_path is None:
             raise ValueError("No path of the job script was provided.")
         if share_flag:
-            warn(
-                "No shared projects exist for Slurm job script based benchmark runs"
-            )
+            warn("No shared projects exist for Slurm job script based benchmark runs")
         run_number = __start_job_script(
             config_id_or_job_script_path,
             name,
@@ -296,16 +297,16 @@ class StopType(str, Enum):
 def stop(
     stop_type: Annotated[StopType, typer.Argument()],
     nos_or_ids: Annotated[
-        list[int],
-        typer.Argument(help="The benchmark run numbers/jobs IDs to stop.")],
+        list[int], typer.Argument(help="The benchmark run numbers/jobs IDs to stop.")
+    ],
     quiet: Annotated[
         bool,
-        typer.
-        Option("--quiet", "-q", help="Do not output and continue on failure."),
+        typer.Option("--quiet", "-q", help="Do not output and continue on failure."),
     ] = False,
 ):
-    cancel_func = (app.api.cancel_run
-                   if stop_type == StopType.runs else app.api.cancel_job)
+    cancel_func = (
+        app.api.cancel_run if stop_type == StopType.runs else app.api.cancel_job
+    )
     failed = False
     for i in nos_or_ids:
         try:

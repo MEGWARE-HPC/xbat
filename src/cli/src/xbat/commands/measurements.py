@@ -21,29 +21,28 @@ from ..app import app, handle_errors, require_valid_access_token, warn
 @require_valid_access_token()
 def pull(
     job_id: Annotated[
-        int | None,
-        typer.Option("--job-id", "-j", help="ID of a finished job.")] = None,
+        int | None, typer.Option("--job-id", "-j", help="ID of a finished job.")
+    ] = None,
     output_path: Annotated[
         Path | None,
-        typer.Option("--output-path", "-o", help="Path to output folder/file."
-                     ),
+        typer.Option("--output-path", "-o", help="Path to output folder/file."),
     ] = None,
     group: Annotated[
         MeasurementGroup | None,
         typer.Option("--group", "-g", help="Measurement group."),
     ] = None,
     metric: Annotated[
-        str | None,
-        typer.Option("--metric", "-m", help="Measurement metric.")] = None,
-    level: Annotated[MeasurementLevel,
-                     typer.Option("--level", "-l", help="Measurement level."
-                                  )] = MeasurementLevel.job,
+        str | None, typer.Option("--metric", "-m", help="Measurement metric.")
+    ] = None,
+    level: Annotated[
+        MeasurementLevel, typer.Option("--level", "-l", help="Measurement level.")
+    ] = MeasurementLevel.job,
     node: Annotated[
-        str | None,
-        typer.Option("--node", "-n", help="Node of measurements.")] = None,
+        str | None, typer.Option("--node", "-n", help="Node of measurements.")
+    ] = None,
     as_json: Annotated[
-        bool,
-        typer.Option("--json", help="Output as JSON instead of CSV.")] = False,
+        bool, typer.Option("--json", help="Output as JSON instead of CSV.")
+    ] = False,
     verbose: Annotated[
         bool,
         typer.Option(
@@ -88,10 +87,7 @@ def pull(
             raise ValueError("--job-id is required in non-interactive mode.")
         job_id = questionary.select(
             "Select a job ID:",
-            choices=[{
-                "name": f"{k} {v}",
-                "value": k
-            } for k, v in jobs.items()],
+            choices=[{"name": f"{k} {v}", "value": k} for k, v in jobs.items()],
         ).ask()
         if job_id is None:
             raise typer.Abort()
@@ -100,34 +96,34 @@ def pull(
         available_metrics = app.api.get_job_metrics(job_id)
         if group is None:
             matches = [
-                name for name, metrics in available_metrics.items()
-                if metric in metrics
+                name for name, metrics in available_metrics.items() if metric in metrics
             ]
             if not matches:
                 raise ValueError(
-                    f'Metric "{metric}" is not available for job {job_id}.')
+                    f'Metric "{metric}" is not available for job {job_id}.'
+                )
             if len(matches) > 1:
                 raise ValueError(
                     f'Metric "{metric}" is ambiguous ({", ".join(matches)}). '
-                    "Specify --group.")
+                    "Specify --group."
+                )
             try:
                 group = MeasurementGroup(matches[0])
             except ValueError as exc:
-                raise ValueError(
-                    f'Unsupported metric group "{matches[0]}".') from exc
+                raise ValueError(f'Unsupported metric group "{matches[0]}".') from exc
         if metric not in available_metrics.get(group.value, []):
-            options = ", ".join(available_metrics.get(group.value,
-                                                      [])) or "none"
-            raise ValueError(f'Metric "{metric}" is not in group "{group}". '
-                             f"Available metrics: {options}")
+            options = ", ".join(available_metrics.get(group.value, [])) or "none"
+            raise ValueError(
+                f'Metric "{metric}" is not in group "{group}". '
+                f"Available metrics: {options}"
+            )
 
     if output_path is None:
         output_path = Path.cwd()
     if output_path.is_dir():
 
         def safe_component(value: str) -> str:
-            return re.sub(r"[^A-Za-z0-9._-]+", "_",
-                          value).strip("._") or "unknown"
+            return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._") or "unknown"
 
         parts = [f"xbat_job-{job_id}", f"group-{group or 'all'}"]
         if metric:
@@ -148,7 +144,8 @@ def pull(
     with Progress(console=Console(stderr=True)) as progress:
         task = progress.add_task("Download", total=1)
         app.api.download_job_measurements(
-            *pull_args, lambda x: progress.update(task, completed=x))
+            *pull_args, lambda x: progress.update(task, completed=x)
+        )
     if file_format == "csv":
         print(pd.read_csv(output_path))
     else:

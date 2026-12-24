@@ -5,9 +5,9 @@ from pathlib import Path
 import requests
 
 from ..client import (
-    ApiClient,
     DEFAULT_REQUEST_TIMEOUT,
     DOWNLOAD_REQUEST_TIMEOUT,
+    ApiClient,
 )
 from ..downloads import write_download
 from ..errors import InsufficientPermissionsError
@@ -15,7 +15,6 @@ from ..models import BenchmarkRun, BenchmarkVariable
 
 
 class BenchmarkService:
-
     def __init__(self, client: ApiClient) -> None:
         self.client = client
 
@@ -61,30 +60,28 @@ class BenchmarkService:
         }
 
         with self.client.request(
-                "POST",
-                "benchmarks/export",
-                accept="application/octet-stream",
-                headers={
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                stream=True,
-                timeout=DOWNLOAD_REQUEST_TIMEOUT,
+            "POST",
+            "benchmarks/export",
+            accept="application/octet-stream",
+            headers={
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            stream=True,
+            timeout=DOWNLOAD_REQUEST_TIMEOUT,
         ) as response:
-
             if response.status_code == http.HTTPStatus.FORBIDDEN:
                 raise InsufficientPermissionsError(
-                    "Only managers and administrators can export benchmarks.")
+                    "Only managers and administrators can export benchmarks."
+                )
 
             if response.status_code == http.HTTPStatus.NO_CONTENT:
-                raise FileNotFoundError(
-                    "No benchmark data available for export.")
+                raise FileNotFoundError("No benchmark data available for export.")
 
             response.raise_for_status()
 
             if response.status_code != http.HTTPStatus.OK:
-                raise RuntimeError(
-                    f"Unexpected export status {response.status_code}")
+                raise RuntimeError(f"Unexpected export status {response.status_code}")
 
             return write_download(
                 response,

@@ -17,8 +17,7 @@ def plot_metric(
     input_paths: Annotated[
         list[Path],
         typer.Argument(
-            help=
-            "Downloaded JSON input file(s) containing traces for the same metric.",
+            help="Downloaded JSON input file(s) containing traces for the same metric.",
             exists=True,
             file_okay=True,
             dir_okay=False,
@@ -30,8 +29,7 @@ def plot_metric(
         typer.Option(
             "--table",
             "-t",
-            help=
-            "The database table of the trace to plot. (Required if file contains multiple traces.)",
+            help="The database table of the trace to plot. (Required if file contains multiple traces.)",
         ),
     ] = None,
     output_path: Annotated[
@@ -44,8 +42,7 @@ def plot_metric(
     ] = None,
     figure_scale: Annotated[
         float,
-        typer.
-        Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
+        typer.Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
     ] = 1,
     labels_path: Annotated[
         Path | None,
@@ -68,8 +65,7 @@ def plot_metric(
     if labels_path is not None:
         df = pd.read_csv(labels_path)
         if not {"job", "label"}.issubset(df.columns):
-            raise ValueError(
-                f"Expected columns job and label in {labels_path}.")
+            raise ValueError(f"Expected columns job and label in {labels_path}.")
         job_labels = dict(zip(df["job"].astype(str), df["label"].astype(str)))
 
     from .. import plot
@@ -85,7 +81,8 @@ def plot_metric(
         dpi=300,
         figure_scale=figure_scale,
         job_id_label_mapping=(lambda x: job_labels.get(str(x), str(x)))
-        if labels_path is not None else None,
+        if labels_path is not None
+        else None,
         **kwargs,
     )
 
@@ -145,8 +142,7 @@ def plot_roofline_model(
     ] = None,
     figure_scale: Annotated[
         float,
-        typer.
-        Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
+        typer.Option("--figure-scale", "-f", help="Uniform figure scaling factor."),
     ] = 1,
     plot_cache_bandwidth: Annotated[
         bool,
@@ -185,8 +181,7 @@ def plot_roofline_model(
     if labels_path is not None:
         df = pd.read_csv(labels_path)
         if not {"job", "label"}.issubset(df.columns):
-            raise ValueError(
-                f"Expected columns job and label in {labels_path}.")
+            raise ValueError(f"Expected columns job and label in {labels_path}.")
         job_labels = dict(zip(df["job"].astype(str), df["label"].astype(str)))
 
     from .. import plot
@@ -205,6 +200,7 @@ def plot_roofline_model(
         plot_cache_bandwidth=plot_cache_bandwidth,
         use_linear_scale=use_linear_scale,
         job_id_label_mapping=(lambda x: job_labels.get(str(x), str(x)))
-        if labels_path is not None else None,
+        if labels_path is not None
+        else None,
         **kwargs,
     )

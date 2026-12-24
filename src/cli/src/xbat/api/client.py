@@ -15,7 +15,6 @@ RequestTimeout = tuple[float, float] | float
 
 
 class ApiClient:
-
     def __init__(
         self,
         base_url: str,
@@ -32,15 +31,14 @@ class ApiClient:
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError("An HTTP(S) base URL is required.")
 
-        self.api_url = (f"{self.base_url}/api/{version.strip('/')}")
+        self.api_url = f"{self.base_url}/api/{version.strip('/')}"
 
         self.verify_ssl = verify_ssl
 
         self._access_token = access_token
         self._token_provider: Callable[[], str] | None = None
 
-        self._session = (session
-                         if session is not None else requests.Session())
+        self._session = session if session is not None else requests.Session()
         self._owns_session = session is None
 
     def set_token_provider(
@@ -86,7 +84,7 @@ class ApiClient:
             headers["Accept"] = accept
 
         if authenticated:
-            headers["Authorization"] = (f"Bearer {self._get_access_token()}")
+            headers["Authorization"] = f"Bearer {self._get_access_token()}"
 
         base_url = self.api_url if api else self.base_url
         url = f"{base_url}/{path.lstrip('/')}"

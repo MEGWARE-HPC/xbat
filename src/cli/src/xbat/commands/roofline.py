@@ -17,8 +17,8 @@ def roofline(
         typer.Argument(help="ID(s) of finished jobs"),
     ],
     as_json: Annotated[
-        bool,
-        typer.Option("--json", help="Output as JSON instead of CSV.")] = False,
+        bool, typer.Option("--json", help="Output as JSON instead of CSV.")
+    ] = False,
 ):
     jobs_by_id = {job.job_id: job for job in app.api.get_jobs(job_ids=job_ids)}
     missing_jobs = set(job_ids) - jobs_by_id.keys()
@@ -35,8 +35,10 @@ def roofline(
             continue
         job = jobs_by_id[job_id]
         if not job.node_hashes_complete:
-            warn(f"Some node hashes are missing for job {job_id}; "
-                 "its Roofline ceiling cannot be verified.")
+            warn(
+                f"Some node hashes are missing for job {job_id}; "
+                "its Roofline ceiling cannot be verified."
+            )
         # Collect node hashes only from jobs with valid Roofline data.
         node_hashes.update(job.node_hashes)
         jobs[str(job_id)] = {
@@ -58,24 +60,25 @@ def roofline(
                     "jobs": jobs,
                 },
                 indent=2,
-                allow_nan=False))
+                allow_nan=False,
+            )
+        )
         return
 
     # One rectangular CSV, not two concatenated tables. Distinguish row types.
     rows = []
     for node_hash, benchmarks in sorted(node_hash_benchmarks.items()):
-        rows.append({
-            "record_type": "node",
-            "node_hash": node_hash,
-            "benchmarks": benchmarks
-        })
+        rows.append(
+            {"record_type": "node", "node_hash": node_hash, "benchmarks": benchmarks}
+        )
     for job_key, job_data in jobs.items():
-        rows.append({
-            "record_type": "job",
-            "job_id": job_key,
-            "node_hashes": json.dumps(job_data["node_hashes"]),
-            "node_hashes_complete": job_data["node_hashes_complete"],
-            "results": job_data["results"]
-        })
-    builtins.print(pd.json_normalize(rows, sep="__").to_csv(index=False),
-                   end="")
+        rows.append(
+            {
+                "record_type": "job",
+                "job_id": job_key,
+                "node_hashes": json.dumps(job_data["node_hashes"]),
+                "node_hashes_complete": job_data["node_hashes_complete"],
+                "results": job_data["results"],
+            }
+        )
+    builtins.print(pd.json_normalize(rows, sep="__").to_csv(index=False), end="")

@@ -2,12 +2,14 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+import requests
+
 from .auth import AuthService
 from .client import (
-    ApiClient,
     DEFAULT_REQUEST_TIMEOUT,
     DOWNLOAD_REQUEST_TIMEOUT,
     MAX_IDS_PER_REQUEST,
+    ApiClient,
     RequestTimeout,
 )
 from .errors import AccessTokenError, InsufficientPermissionsError
@@ -42,7 +44,6 @@ class ApiServices:
 
 
 class Api:
-
     def __init__(
         self,
         instance_label: str,
@@ -51,6 +52,7 @@ class Api:
         access_token: str | None = None,
         *,
         verify_ssl: bool = True,
+        session: requests.Session | None = None,
     ) -> None:
 
         self.client = ApiClient(
@@ -58,6 +60,7 @@ class Api:
             version=version,
             access_token=access_token,
             verify_ssl=verify_ssl,
+            session=session,
         )
 
         projects = ProjectService(self.client)
@@ -254,20 +257,20 @@ class Api:
 
 
 __all__ = [
+    "DEFAULT_REQUEST_TIMEOUT",
+    "DOWNLOAD_REQUEST_TIMEOUT",
+    "MAX_IDS_PER_REQUEST",
+    "AccessTokenError",
     "Api",
     "ApiClient",
     "ApiServices",
-    "AccessTokenError",
-    "InsufficientPermissionsError",
     "BenchmarkRun",
     "BenchmarkVariable",
     "Configuration",
+    "InsufficientPermissionsError",
     "Job",
     "MeasurementGroup",
     "MeasurementLevel",
     "Project",
-    "DEFAULT_REQUEST_TIMEOUT",
-    "DOWNLOAD_REQUEST_TIMEOUT",
-    "MAX_IDS_PER_REQUEST",
     "RequestTimeout",
 ]

@@ -19,19 +19,17 @@ def write_download(
 
     total = int(content_length) if content_length is not None else None
 
-    encoded = (response.headers.get("content-encoding", "identity").lower()
-               != "identity")
+    encoded = response.headers.get("content-encoding", "identity").lower() != "identity"
 
     downloaded = 0
     temp_path: Path | None = None
 
     try:
         with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=output_path.parent,
-                delete=False,
+            mode="wb",
+            dir=output_path.parent,
+            delete=False,
         ) as handle:
-
             temp_path = Path(handle.name)
 
             for chunk in response.iter_content(chunk_size=8192):
@@ -46,8 +44,8 @@ def write_download(
 
         if total is not None and not encoded and downloaded != total:
             raise requests.exceptions.ChunkedEncodingError(
-                f"Incomplete download: expected {total} bytes, "
-                f"got {downloaded}.")
+                f"Incomplete download: expected {total} bytes, got {downloaded}."
+            )
 
         if validate_json:
             with temp_path.open(encoding="utf-8") as handle:

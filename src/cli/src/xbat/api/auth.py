@@ -4,12 +4,11 @@ import os
 import keyring
 from keyring.errors import KeyringError
 
-from .client import ApiClient, DEFAULT_REQUEST_TIMEOUT
+from .client import DEFAULT_REQUEST_TIMEOUT, ApiClient
 from .errors import AccessTokenError
 
 
 class AuthService:
-
     def __init__(
         self,
         client: ApiClient,
@@ -81,8 +80,7 @@ class AuthService:
 
         except (KeyError, TypeError, ValueError) as exc:
             raise AccessTokenError(
-                "Authentication response did not contain "
-                "a valid access token.",
+                "Authentication response did not contain a valid access token.",
                 False,
             ) from exc
 

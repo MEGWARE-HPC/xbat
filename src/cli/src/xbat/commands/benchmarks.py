@@ -16,21 +16,19 @@ from ..app import app, handle_errors, require_valid_access_token, warn
 def ls(
     filter_config: Annotated[
         str | None,
-        typer.Option("--config",
-                     "-c",
-                     help="Filter benchmark runs by configuration name or ID."
-                     ),
+        typer.Option(
+            "--config", "-c", help="Filter benchmark runs by configuration name or ID."
+        ),
     ] = None,
     filter_issuer: Annotated[
         str | None,
-        typer.Option("--issuer", "-i", help="Filter benchmark runs by issuer."
-                     ),
+        typer.Option("--issuer", "-i", help="Filter benchmark runs by issuer."),
     ] = None,
     list_jobs: Annotated[
         bool,
-        typer.Option("--jobs",
-                     "-j",
-                     help="list individual jobs instead of benchmark runs."),
+        typer.Option(
+            "--jobs", "-j", help="list individual jobs instead of benchmark runs."
+        ),
     ] = False,
     filter_variant: Annotated[
         str | None,
@@ -38,9 +36,9 @@ def ls(
     ] = None,
     no_header: Annotated[
         bool,
-        typer.Option("--no-header",
-                     "-H",
-                     help="Do not print the header for the output table."),
+        typer.Option(
+            "--no-header", "-H", help="Do not print the header for the output table."
+        ),
     ] = False,
 ):
     runs = list(app.api.benchmark_runs.values())
@@ -54,9 +52,10 @@ def ls(
     if filter_config:
         needle = filter_config.casefold()
         runs = [
-            run for run in runs if run.config_id == filter_config or (
-                run.config_name is not None
-                and run.config_name.casefold() == needle)
+            run
+            for run in runs
+            if run.config_id == filter_config
+            or (run.config_name is not None and run.config_name.casefold() == needle)
         ]
     columns = ["run", "name", "config", "config_name", "issuer", "run_state"]
     job_variant_state: dict[int, tuple[str, str]] = {}
@@ -78,7 +77,8 @@ def ls(
         table.add_column(column)
     for run in runs:
         values: list[str] = [
-            str(v) for v in [
+            str(v)
+            for v in [
                 run.run_number,
                 run.name,
                 *get_config(run),
@@ -88,8 +88,7 @@ def ls(
         ]
         if list_jobs:
             for job_id in run.job_ids:
-                variant, job_state = job_variant_state.get(
-                    job_id, ("N/A", "unknown"))
+                variant, job_state = job_variant_state.get(job_id, ("N/A", "unknown"))
                 if filter_variant and filter_variant != variant:
                     continue
                 table.add_row(*values, str(job_id), variant, job_state)
@@ -102,13 +101,12 @@ def ls(
 @handle_errors
 @require_valid_access_token()
 def rm(
-    runs: Annotated[list[int],
-                    typer.Argument(
-                        help="The numbers of the benchmark runs to delete.")],
+    runs: Annotated[
+        list[int], typer.Argument(help="The numbers of the benchmark runs to delete.")
+    ],
     quiet: Annotated[
         bool,
-        typer.
-        Option("--quiet", "-q", help="Do not output and continue on failure."),
+        typer.Option("--quiet", "-q", help="Do not output and continue on failure."),
     ] = False,
 ):
     failed = False
@@ -128,18 +126,16 @@ def rm(
 @handle_errors
 @require_valid_access_token()
 def export(
-    runs: Annotated[list[int],
-                    typer.Argument(help="IDs of benchmark runs to export.")],
-    output_path: Annotated[Path,
-                           typer.Argument(
-                               help="Output path of the .tgz archive.")],
+    runs: Annotated[list[int], typer.Argument(help="IDs of benchmark runs to export.")],
+    output_path: Annotated[
+        Path, typer.Argument(help="Output path of the .tgz archive.")
+    ],
     anonymise: Annotated[
-        bool,
-        typer.Option("--anonymise", "-a", help="Anonymise data on export."
-                     )] = False,
+        bool, typer.Option("--anonymise", "-a", help="Anonymise data on export.")
+    ] = False,
     quiet: Annotated[
-        bool,
-        typer.Option("--quiet", "-q", help="Do not show progress.")] = False,
+        bool, typer.Option("--quiet", "-q", help="Do not show progress.")
+    ] = False,
 ):
     if output_path.suffix.lower() != ".tgz":
         print(

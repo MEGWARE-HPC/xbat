@@ -13,12 +13,11 @@ from ..app import app, handle_errors, validate_access_token
 @handle_errors
 def gui(
     run: Annotated[
-        int | None,
-        typer.Option("--run", "-r", help="Benchmark run to open.")] = None,
+        int | None, typer.Option("--run", "-r", help="Benchmark run to open.")
+    ] = None,
     job: Annotated[
         int | None,
-        typer.
-        Option("--job", "-j", help="Job for which to open the benchmark run."),
+        typer.Option("--job", "-j", help="Job for which to open the benchmark run."),
     ] = None,
 ):
     url = app.base_url
@@ -43,8 +42,9 @@ def gui(
             url += "/"
         url += f"benchmarks/{run}"
 
-    has_display = (not sys.platform.startswith("linux") or bool(
-        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")))
+    has_display = not sys.platform.startswith("linux") or bool(
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    )
     opened = False
     if has_display:
         try:
