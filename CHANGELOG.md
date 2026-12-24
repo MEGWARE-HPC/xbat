@@ -37,6 +37,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - improved and unified configuration and folder management permissions across the frontend and backend (#224, #245)
 - improved configuration editor and folder browser interactions, including action availability, dialog messages, and batch operations (#224)
 - improved documentation for configuration management, folder organization, and project sharing
+- migrated the Docs application from Nuxt 3 to Nuxt 4 and updated its Nuxt modules and supporting dependencies
 
 ### Fixed
 
@@ -89,6 +90,7 @@ This release contains many breaking changes and improvements. Please refer to th
 - identity of users is resolved on the host for file access
 - concurrent changes of user records are kept on login
 - stricter validation of imported archives
+- resolved reported npm audit vulnerabilities in the Docs dependency tree
 
 ## v1.3.0 - 2026-05-08
 
