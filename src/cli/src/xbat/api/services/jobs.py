@@ -8,6 +8,8 @@ from ..client import (
 )
 from ..models import Job
 
+MAX_IDS_PER_REQUEST = 100
+
 
 class JobService:
 

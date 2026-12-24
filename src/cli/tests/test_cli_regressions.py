@@ -62,13 +62,6 @@ def make_response(data=None, *, status=200, headers=None, chunks=()):
 
 class ApiClientTests(unittest.TestCase):
 
-    def test_rejects_non_http_base_url(self):
-        with self.assertRaises(ValueError):
-            ApiClient("ftp://xbat.example", "v1", "token")
-
-        with self.assertRaises(ValueError):
-            ApiClient("https:///missing-host", "v1", "token")
-
     def test_request_uses_shared_session_headers_timeout_and_api_url(self):
         session = MagicMock(spec=requests.Session)
         session.request.return_value = make_response({})
@@ -147,9 +140,15 @@ class ApiClientTests(unittest.TestCase):
         ]
 
         for url in invalid_urls:
-            with self.subTest(url=url):
-                with self.assertRaises(ValueError):
-                    ApiClient(url, "v1", "token")
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                ApiClient(url, "v1", "token")
+
+    # def test_rejects_non_http_base_url(self):
+    #     with self.assertRaises(ValueError):
+    #         ApiClient("ftp://xbat.example", "v1", "token")
+
+    #     with self.assertRaises(ValueError):
+    #         ApiClient("https:///missing-host", "v1", "token")
 
     def test_rejects_empty_api_version(self):
         with self.assertRaises(ValueError):
@@ -1124,6 +1123,37 @@ class PlotTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "node hashes"):
                 plot.roofline_model(path)
+
+
+class AppLifecycleTests(unittest.TestCase):
+
+    def test_app_closes_api_and_ssh_resources(self):
+        app = app_module.App()
+
+        api = Mock()
+        forward_ctx = Mock()
+        connection = Mock()
+
+        app._api = api
+        app.forward_ctx = forward_ctx
+        app.connection = connection
+
+        with patch.object(
+                app_module.typer.Typer,
+                "__call__",
+                return_value="success",
+        ):
+            result = app()
+
+        self.assertEqual(result, "success")
+
+        api.close.assert_called_once()
+        forward_ctx.close.assert_called_once()
+        connection.close.assert_called_once()
+
+        self.assertIsNone(app._api)
+        self.assertIsNone(app.forward_ctx)
+        self.assertIsNone(app.connection)
 
 
 if __name__ == "__main__":

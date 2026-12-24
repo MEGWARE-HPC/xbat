@@ -6,10 +6,10 @@ from .nodes import NodeService
 from .projects import ProjectService
 
 __all__ = [
+    "MAX_IDS_PER_REQUEST",
     "BenchmarkService",
     "ConfigurationService",
     "JobService",
-    "MAX_IDS_PER_REQUEST",
     "MeasurementService",
     "NodeService",
     "ProjectService",
