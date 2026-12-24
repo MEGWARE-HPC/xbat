@@ -1,6 +1,6 @@
-"""Entry point for standalone compilation (absolute package import)."""
+"""Entry point for standalone compilation."""
 
-from xbat.__main__ import app
+from xbat.cli import app
 
 if __name__ == "__main__":
     app()
