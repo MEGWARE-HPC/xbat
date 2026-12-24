@@ -7,7 +7,7 @@
     "dev": "nuxt dev -p 3001",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "preview:static": "python3 -m http.server 4173 --directory .output/public",
+    "preview:static": "python3 -m http.server 4173 --bind 127.0.0.1 --directory .output/public",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
@@ -37,13 +37,12 @@
       "zod": "$zod"
     },
     "archiver": {
-      "readdir-glob": {
-        ".": "4.0.0",
-        "minimatch": "^11.0.8"
-      }
+      "readdir-glob": "4.0.1"
     },
     "@vercel/nft": {
-      "@mapbox/node-pre-gyp": "git+https://github.com/mapbox/node-pre-gyp.git#785b0bd79e216ac13b9895f7f44c0203dae11008"
+      "@mapbox/node-pre-gyp": {
+        "tar": "8.2.0"
+      }
     }
   }
 }
