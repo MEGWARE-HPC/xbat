@@ -10,7 +10,7 @@
 ## Development
 
 - Upgrade dependencies by running `uv sync --upgrade` and `uv lock --upgrade`.
-- Format Python code with YAPF by running `uvx yapf --in-place --recursive src tests`.
+- YAPF is used as the project's Python code formatter.
 - Use `uv run mypy ./src/` to perform static type checking.
 
 ## Installation
