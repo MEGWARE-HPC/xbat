@@ -442,12 +442,12 @@ paths:
             schema:
               $ref: "#/components/schemas/Configuration"
       responses:
-        "200":
+        "201":
           description: Successfully added configuration
           content:
             application/json:
               schema:
-                type: object
+                $ref: "#/components/schemas/Configuration"
       security:
         - oauth2:
             - configurations_w

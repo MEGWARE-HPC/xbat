@@ -18,6 +18,8 @@ def coerce_objectid_list(values):
     result = []
 
     for v in values or []:
+        if isinstance(v, dict):
+            v = v.get("_id")
         oid = ensure_objectId(v)
         if oid:
             result.append(oid)

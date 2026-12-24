@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "xbat-cli"
 version = "0.1.0"
@@ -8,11 +12,13 @@ dependencies = [
     "click>=8.4.2",
     "fabric>=3.2.2",
     "keyring>=25.6.0",
-    "keyrings-alt>=5.0.2",
+    "invoke>=2.2.0",
     "matplotlib>=3.10.8",
+    "numpy>=1.26",
     "pandas>=2.3.3",
     "questionary>=2.1.1",
     "requests>=2.32.5",
+    "rich>=13.8",
     "scienceplots>=2.2.0",
     "tornado>=6.5.4",
     "typer>=0.20.0",
@@ -20,10 +26,13 @@ dependencies = [
 ]
 
 [project.scripts]
-xbat = "xbat.__main__:app"
+xbat = "xbat.cli:app"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.uv]
 package = true
