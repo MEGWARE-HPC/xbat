@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -193,7 +194,7 @@ class Api:
     def get_job_roofline(
         self,
         job_ids: list[int],
-    ) -> dict[str, dict]:
+    ) -> dict[str, dict[str, Any]]:
         return self.services.jobs.get_job_roofline(job_ids)
 
     def cancel_job(self, job_id: int) -> None:
@@ -204,13 +205,13 @@ class Api:
     # ---------------------------------------------------------
 
     @property
-    def nodes(self) -> dict[str, dict]:
+    def nodes(self) -> dict[str, dict[str, Any]]:
         return self.services.nodes.get_nodes()
 
     def get_nodes(
         self,
         node_hashes: Iterable[str] | None = None,
-    ) -> dict[str, dict]:
+    ) -> dict[str, dict[str, Any]]:
         return self.services.nodes.get_nodes(node_hashes)
 
     # ---------------------------------------------------------

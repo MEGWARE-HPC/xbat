@@ -147,7 +147,7 @@ class BenchmarkService:
         if name is not None and share_projects_ids is not None:
             raise ValueError("Update the name or shared projects, not both.")
 
-        payload = {}
+        payload: dict[str, str | list[str]] = {}
 
         if name is not None:
             payload["name"] = name
