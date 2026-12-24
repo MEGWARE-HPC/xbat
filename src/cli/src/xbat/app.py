@@ -38,16 +38,23 @@ class App(typer.Typer):
             try:
                 return super().__call__(*args, **kwargs)
             finally:
+                api = getattr(self, "api", None)
                 try:
-                    if self.forward_ctx:
-                        self.forward_ctx.close()
+                    if api is not None:
+                        api.close()
                 finally:
-                    self.forward_ctx = None
-                    if self.connection:
-                        try:
-                            self.connection.close()
-                        finally:
-                            self.connection = None
+                    if api is not None:
+                        delattr(self, "api")
+                    try:
+                        if self.forward_ctx:
+                            self.forward_ctx.close()
+                    finally:
+                        self.forward_ctx = None
+                        if self.connection:
+                            try:
+                                self.connection.close()
+                            finally:
+                                self.connection = None
         except invoke.exceptions.ThreadException as e:
             if "Address already in use" in str(e):
                 print(
