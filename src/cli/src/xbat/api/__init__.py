@@ -9,7 +9,6 @@ from .auth import AuthService
 from .client import (
     DEFAULT_REQUEST_TIMEOUT,
     DOWNLOAD_REQUEST_TIMEOUT,
-    MAX_IDS_PER_REQUEST,
     ApiClient,
     RequestTimeout,
 )
@@ -24,6 +23,7 @@ from .models import (
     Project,
 )
 from .services import (
+    MAX_IDS_PER_REQUEST,
     BenchmarkService,
     ConfigurationService,
     JobService,
@@ -45,6 +45,7 @@ class ApiServices:
 
 
 class Api:
+
     def __init__(
         self,
         instance_label: str,

@@ -3,7 +3,6 @@ from typing import Any
 from ..client import (
     DEFAULT_REQUEST_TIMEOUT,
     DOWNLOAD_REQUEST_TIMEOUT,
-    MAX_IDS_PER_REQUEST,
     ApiClient,
     RequestTimeout,
 )
@@ -11,6 +10,7 @@ from ..models import Job
 
 
 class JobService:
+
     def __init__(self, client: ApiClient) -> None:
         self.client = client
 
@@ -37,23 +37,15 @@ class JobService:
             unique_ids = list(dict.fromkeys(ids))
 
             return [
-                job
-                for offset in range(
+                job for offset in range(
                     0,
                     len(unique_ids),
                     MAX_IDS_PER_REQUEST,
-                )
-                for job in self.get_jobs(
-                    run_ids=(
-                        unique_ids[offset : offset + MAX_IDS_PER_REQUEST]
-                        if run_ids is not None
-                        else None
-                    ),
-                    job_ids=(
-                        unique_ids[offset : offset + MAX_IDS_PER_REQUEST]
-                        if job_ids is not None
-                        else None
-                    ),
+                ) for job in self.get_jobs(
+                    run_ids=(unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
+                             if run_ids is not None else None),
+                    job_ids=(unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
+                             if job_ids is not None else None),
                     timeout=timeout,
                 )
             ]
@@ -93,8 +85,7 @@ class JobService:
 
             if isinstance(job_state, list):
                 job_state = ",".join(
-                    str(state) for state in job_state if state is not None
-                )
+                    str(state) for state in job_state if state is not None)
 
             state = str(job_state).lower() if job_state else "unknown"
 
@@ -102,20 +93,15 @@ class JobService:
 
             node_hashes = {
                 node["hash"]
-                for node in nodes.values()
-                if isinstance(node, dict)
-                and isinstance(node.get("hash"), str)
-                and node["hash"]
+                for node in nodes.values() if isinstance(node, dict)
+                and isinstance(node.get("hash"), str) and node["hash"]
             }
 
             # Hashes represent hardware types, not individual nodes.
             # Validate every node separately.
             node_hashes_complete = bool(nodes) and all(
-                isinstance(node, dict)
-                and isinstance(node.get("hash"), str)
-                and bool(node["hash"])
-                for node in nodes.values()
-            )
+                isinstance(node, dict) and isinstance(node.get("hash"), str)
+                and bool(node["hash"]) for node in nodes.values())
 
             return Job(
                 job_id=int(job_dict["jobId"]),
@@ -180,11 +166,11 @@ class JobService:
         result: dict[str, dict[str, Any]] = {}
 
         for offset in range(
-            0,
-            len(unique_ids),
-            MAX_IDS_PER_REQUEST,
+                0,
+                len(unique_ids),
+                MAX_IDS_PER_REQUEST,
         ):
-            batch = unique_ids[offset : offset + MAX_IDS_PER_REQUEST]
+            batch = unique_ids[offset:offset + MAX_IDS_PER_REQUEST]
 
             response = self.client.request(
                 "GET",
@@ -201,15 +187,16 @@ class JobService:
 
             batch_data = payload["data"]
 
-            missing_ids = {str(job_id) for job_id in payload.get("missing", []) or []}
+            missing_ids = {
+                str(job_id)
+                for job_id in payload.get("missing", []) or []
+            }
 
-            result.update(
-                {
-                    str(job_id): job_data
-                    for job_id, job_data in batch_data.items()
-                    if str(job_id) not in missing_ids
-                }
-            )
+            result.update({
+                str(job_id): job_data
+                for job_id, job_data in batch_data.items()
+                if str(job_id) not in missing_ids
+            })
 
         return result
 

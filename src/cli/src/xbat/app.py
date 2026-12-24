@@ -16,10 +16,14 @@ from invoke import Context
 from rich import print
 
 from .api import AccessTokenError, Api
+from .api.client import normalize_base_url
 
 
 def warn(*args: Any, category: str = "Warning", **kwargs: Any) -> None:
-    print(f"[bold yellow]{category}:[/bold yellow]", *args, **kwargs, file=sys.stderr)
+    print(f"[bold yellow]{category}:[/bold yellow]",
+          *args,
+          **kwargs,
+          file=sys.stderr)
 
 
 class App(typer.Typer):
@@ -112,15 +116,16 @@ def main(
             help="Local port being forwarded. (Otherwise, use remote port.)",
         ),
     ] = None,
-    base_url: Annotated[
-        str, typer.Option(envvar="XBAT_BASE_URL")
-    ] = "https://demo.xbat.dev",
-    api_version: Annotated[str, typer.Option(envvar="XBAT_API_VERSION")] = "v1",
+    base_url: Annotated[str, typer.Option(
+        envvar="XBAT_BASE_URL")] = "https://demo.xbat.dev",
+    api_version: Annotated[str,
+                           typer.Option(envvar="XBAT_API_VERSION")] = "v1",
     access_token: Annotated[
         str | None,
         typer.Option(
             envvar="XBAT_ACCESS_TOKEN",
-            help="Alternative to keyring (prefer XBAT_ACCESS_TOKEN over command-line tokens).",
+            help=
+            "Alternative to keyring (prefer XBAT_ACCESS_TOKEN over command-line tokens).",
         ),
     ] = None,
     insecure: Annotated[
@@ -136,37 +141,24 @@ def main(
     if ctx.invoked_subcommand == "plot":
         return
 
-    base_url = base_url.rstrip("/")
     try:
+        base_url = normalize_base_url(base_url)
         configured_url = urlparse(base_url)
         remote_port = configured_url.port
         if remote_port is None:
             remote_port = 443 if configured_url.scheme == "https" else 80
-        if not 1 <= remote_port <= 65535:
-            raise ValueError("Remote port must be between 1 and 65535.")
     except ValueError as exc:
-        raise typer.BadParameter(str(exc), param_hint="--base-url") from exc
-    if (
-        configured_url.scheme not in ("http", "https")
-        or configured_url.hostname is None
-        or configured_url.username is not None
-        or configured_url.password is not None
-        or configured_url.query
-        or configured_url.fragment
-    ):
         raise typer.BadParameter(
-            "Expected an HTTP(S) URL without credentials, query or fragment.",
+            str(exc),
             param_hint="--base-url",
-        )
+        ) from exc
     app.base_url = base_url
     app.instance_label = base_url
-    app.local_port = (
-        ssh_forwarding_port if ssh_forwarding_port is not None else remote_port
-    )
+    app.local_port = (ssh_forwarding_port
+                      if ssh_forwarding_port is not None else remote_port)
     if not 1 <= app.local_port <= 65535:
-        raise typer.BadParameter(
-            "Port must be between 1 and 65535.", param_hint="--ssh-forwarding-port"
-        )
+        raise typer.BadParameter("Port must be between 1 and 65535.",
+                                 param_hint="--ssh-forwarding-port")
 
     show_help = "-h" in sys.argv or "--help" in sys.argv
     if ssh_forwarding_target and not show_help:
@@ -180,11 +172,9 @@ def main(
         )
         app.forward_ctx.enter_context(forward)
         app.base_url = configured_url._replace(
-            netloc=f"127.0.0.1:{app.local_port}"
-        ).geturl()
+            netloc=f"127.0.0.1:{app.local_port}").geturl()
         app.instance_label += (
-            f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})"
-        )
+            f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})")
 
     app._api = Api(
         app.instance_label,

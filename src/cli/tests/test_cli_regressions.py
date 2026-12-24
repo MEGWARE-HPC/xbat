@@ -61,6 +61,7 @@ def make_response(data=None, *, status=200, headers=None, chunks=()):
 
 
 class ApiClientTests(unittest.TestCase):
+
     def test_rejects_non_http_base_url(self):
         with self.assertRaises(ValueError):
             ApiClient("ftp://xbat.example", "v1", "token")
@@ -86,8 +87,10 @@ class ApiClientTests(unittest.TestCase):
         )
 
         args, kwargs = session.request.call_args
-        self.assertEqual(args, ("GET", "https://xbat.example/api/v1/current_user"))
-        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer explicit-token")
+        self.assertEqual(args,
+                         ("GET", "https://xbat.example/api/v1/current_user"))
+        self.assertEqual(kwargs["headers"]["Authorization"],
+                         "Bearer explicit-token")
         self.assertEqual(kwargs["headers"]["Accept"], "application/json")
         self.assertEqual(kwargs["headers"]["X-Trace-ID"], "trace-1")
         self.assertTrue(kwargs["verify"])
@@ -133,8 +136,28 @@ class ApiClientTests(unittest.TestCase):
 
             session.close.assert_called_once()
 
+    def test_rejects_invalid_base_urls(self):
+        invalid_urls = [
+            "ftp://xbat.example",
+            "https:///missing-host",
+            "https://user:password@xbat.example",
+            "https://xbat.example:99999",
+            "https://xbat.example/api?version=v1",
+            "https://xbat.example/api#fragment",
+        ]
+
+        for url in invalid_urls:
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    ApiClient(url, "v1", "token")
+
+    def test_rejects_empty_api_version(self):
+        with self.assertRaises(ValueError):
+            ApiClient("https://xbat.example", "", "token")
+
 
 class ApiTests(unittest.TestCase):
+
     def setUp(self):
         self.session = MagicMock(spec=requests.Session)
         self.api = Api(
@@ -152,11 +175,13 @@ class ApiTests(unittest.TestCase):
     def test_explicit_token_takes_precedence_over_environment(self):
         self.request.return_value = make_response({})
 
-        with patch.dict(os.environ, {"XBAT_ACCESS_TOKEN": "environment-token"}):
+        with patch.dict(os.environ,
+                        {"XBAT_ACCESS_TOKEN": "environment-token"}):
             self.api.validate_access_token()
 
         args, kwargs = self.request.call_args
-        self.assertEqual(args, ("GET", "https://localhost:7000/api/v1/current_user"))
+        self.assertEqual(args,
+                         ("GET", "https://localhost:7000/api/v1/current_user"))
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer explicit")
         self.assertTrue(kwargs["verify"])
         self.assertEqual(kwargs["timeout"], (5, 30))
@@ -170,7 +195,8 @@ class ApiTests(unittest.TestCase):
         )
         self.request.return_value = make_response({})
 
-        with patch.dict(os.environ, {"XBAT_ACCESS_TOKEN": "environment-token"}):
+        with patch.dict(os.environ,
+                        {"XBAT_ACCESS_TOKEN": "environment-token"}):
             api.validate_access_token()
 
         self.assertEqual(
@@ -179,7 +205,8 @@ class ApiTests(unittest.TestCase):
         )
 
     def test_authorize_posts_credentials_and_stores_token(self):
-        self.request.return_value = make_response({"access_token": "new-token"})
+        self.request.return_value = make_response(
+            {"access_token": "new-token"})
 
         with patch("xbat.api.auth.keyring.set_password") as set_password:
             token = self.api.authorize("alice", "secret", True)
@@ -220,14 +247,15 @@ class ApiTests(unittest.TestCase):
             self.api.authorize("alice", "secret", False)
 
     def test_authorize_keyring_failure_has_actionable_error(self):
-        self.request.return_value = make_response({"access_token": "new-token"})
+        self.request.return_value = make_response(
+            {"access_token": "new-token"})
 
         with (
-            patch(
-                "xbat.api.auth.keyring.set_password",
-                side_effect=KeyringError("unavailable"),
-            ),
-            self.assertRaisesRegex(AccessTokenError, "keyring"),
+                patch(
+                    "xbat.api.auth.keyring.set_password",
+                    side_effect=KeyringError("unavailable"),
+                ),
+                self.assertRaisesRegex(AccessTokenError, "keyring"),
         ):
             self.api.authorize("alice", "secret", True)
 
@@ -238,33 +266,31 @@ class ApiTests(unittest.TestCase):
             self.api.validate_access_token()
 
     def test_benchmark_runs_are_mapped_to_models(self):
-        self.request.return_value = make_response(
-            {
-                "data": [
-                    {
-                        "runNr": 12,
-                        "name": "nightly",
-                        "issuer": "alice",
+        self.request.return_value = make_response({
+            "data": [
+                {
+                    "runNr": 12,
+                    "name": "nightly",
+                    "issuer": "alice",
+                    "configuration": {
+                        "_id": "cfg-1",
                         "configuration": {
-                            "_id": "cfg-1",
-                            "configuration": {
-                                "configurationName": "CPU benchmark",
-                            },
+                            "configurationName": "CPU benchmark",
                         },
-                        "state": "done",
-                        "jobIds": [101, 102],
                     },
-                    {
-                        "runNr": 13,
-                        "name": "without-config",
-                        "issuer": "bob",
-                        "configuration": None,
-                        "state": "running",
-                        "jobIds": None,
-                    },
-                ]
-            }
-        )
+                    "state": "done",
+                    "jobIds": [101, 102],
+                },
+                {
+                    "runNr": 13,
+                    "name": "without-config",
+                    "issuer": "bob",
+                    "configuration": None,
+                    "state": "running",
+                    "jobIds": None,
+                },
+            ]
+        })
 
         runs = self.api.benchmark_runs
 
@@ -286,7 +312,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(args, ("GET", "https://localhost:7000/api/v1/jobs"))
         self.assertEqual(
             kwargs["params"],
-            {"short": "true", "runNrs": [10, 11]},
+            {
+                "short": "true",
+                "runNrs": [10, 11]
+            },
         )
 
         prepared = requests.Request(
@@ -313,31 +342,42 @@ class ApiTests(unittest.TestCase):
         )
 
     def test_jobs_optional_fields_and_node_hash_completeness(self):
-        self.request.return_value = make_response(
-            {
-                "data": [
-                    {
-                        "jobId": 10,
-                        "runNr": 2,
-                        "configuration": None,
-                        "jobInfo": None,
-                        "nodes": {"n1": {"hash": "a"}, "n2": {}},
-                    },
-                    {
-                        "jobId": 11,
-                        "runNr": 2,
-                        "configuration": {
-                            "jobscript": {"variantName": "v1"},
+        self.request.return_value = make_response({
+            "data": [
+                {
+                    "jobId": 10,
+                    "runNr": 2,
+                    "configuration": None,
+                    "jobInfo": None,
+                    "nodes": {
+                        "n1": {
+                            "hash": "a"
                         },
-                        "jobInfo": {"jobState": ["COMPLETED", None]},
-                        "nodes": {
-                            "n1": {"hash": "a"},
-                            "n2": {"hash": "a"},
+                        "n2": {}
+                    },
+                },
+                {
+                    "jobId": 11,
+                    "runNr": 2,
+                    "configuration": {
+                        "jobscript": {
+                            "variantName": "v1"
                         },
                     },
-                ]
-            }
-        )
+                    "jobInfo": {
+                        "jobState": ["COMPLETED", None]
+                    },
+                    "nodes": {
+                        "n1": {
+                            "hash": "a"
+                        },
+                        "n2": {
+                            "hash": "a"
+                        },
+                    },
+                },
+            ]
+        })
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
@@ -354,26 +394,37 @@ class ApiTests(unittest.TestCase):
 
     def test_roofline_batches_and_excludes_missing_placeholders(self):
         self.request.side_effect = [
-            make_response(
-                {
-                    "data": {
-                        "1": {"valid": True},
-                        "2": {"placeholder": True},
+            make_response({
+                "data": {
+                    "1": {
+                        "valid": True
                     },
-                    "missing": [2],
-                }
-            ),
-            make_response(
-                {
-                    "data": {"101": {"valid": True}},
-                    "missing": [],
-                }
-            ),
+                    "2": {
+                        "placeholder": True
+                    },
+                },
+                "missing": [2],
+            }),
+            make_response({
+                "data": {
+                    "101": {
+                        "valid": True
+                    }
+                },
+                "missing": [],
+            }),
         ]
 
         result = self.api.get_job_roofline(list(range(1, 102)))
 
-        self.assertEqual(result, {"1": {"valid": True}, "101": {"valid": True}})
+        self.assertEqual(result, {
+            "1": {
+                "valid": True
+            },
+            "101": {
+                "valid": True
+            }
+        })
         self.assertEqual(self.request.call_count, 2)
         self.assertEqual(
             self.request.call_args_list[0].kwargs["params"]["jobIds"],
@@ -395,26 +446,21 @@ class ApiTests(unittest.TestCase):
 
     def test_configurations_resolve_shared_projects(self):
         self.request.side_effect = [
-            make_response(
+            make_response({
+                "data": [{
+                    "_id": "cfg-1",
+                    "configuration": {
+                        "configurationName": "shared-config",
+                        "sharedProjects": ["p1", "not-visible"],
+                    },
+                }]
+            }),
+            make_response({"data": [
                 {
-                    "data": [
-                        {
-                            "_id": "cfg-1",
-                            "configuration": {
-                                "configurationName": "shared-config",
-                                "sharedProjects": ["p1", "not-visible"],
-                            },
-                        }
-                    ]
-                }
-            ),
-            make_response(
-                {
-                    "data": [
-                        {"_id": "p1", "name": "Project One"},
-                    ]
-                }
-            ),
+                    "_id": "p1",
+                    "name": "Project One"
+                },
+            ]}),
         ]
 
         configurations = self.api.configurations
@@ -423,7 +469,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(config.name, "shared-config")
         self.assertEqual(config.shared_project_ids, ["p1", "not-visible"])
         self.assertEqual(
-            [(project.project_id, project.name) for project in config.shared_projects],
+            [(project.project_id, project.name)
+             for project in config.shared_projects],
             [("p1", "Project One")],
         )
         self.assertEqual(self.request.call_count, 2)
@@ -432,8 +479,8 @@ class ApiTests(unittest.TestCase):
         self.request.return_value = make_response(status=403)
 
         with (
-            tempfile.TemporaryDirectory() as tmp,
-            self.assertRaises(InsufficientPermissionsError),
+                tempfile.TemporaryDirectory() as tmp,
+                self.assertRaises(InsufficientPermissionsError),
         ):
             self.api.export_runs([1], Path(tmp) / "export.tgz")
 
@@ -441,8 +488,8 @@ class ApiTests(unittest.TestCase):
         self.request.return_value = make_response(status=204)
 
         with (
-            tempfile.TemporaryDirectory() as tmp,
-            self.assertRaises(FileNotFoundError),
+                tempfile.TemporaryDirectory() as tmp,
+                self.assertRaises(FileNotFoundError),
         ):
             self.api.export_runs([1], Path(tmp) / "export.tgz")
 
@@ -468,9 +515,7 @@ class ApiTests(unittest.TestCase):
         self.request.assert_not_called()
 
     def test_download_mime_type_and_response_context_manager(self):
-        download_response = make_response(
-            chunks=[b'{"traces":[]}'],
-        )
+        download_response = make_response(chunks=[b'{"traces":[]}'], )
         self.request.return_value = download_response
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -583,6 +628,7 @@ class ApiTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+
     def setUp(self):
         self.runner = CliRunner()
         self.api = Mock()
@@ -624,8 +670,7 @@ class CommandTests(unittest.TestCase):
     def test_pull_explicit_job_infers_group(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = self.invoke(
-                ["pull", "-j", "42", "--json", "-m", "FLOPS", "-o", tmp]
-            )
+                ["pull", "-j", "42", "--json", "-m", "FLOPS", "-o", tmp])
 
         self.assertEqual(result.exit_code, 0, result.output)
         args = self.api.download_job_measurements.call_args.args
@@ -680,12 +725,14 @@ class CommandTests(unittest.TestCase):
             path.touch()
 
             with (
-                patch.object(app_module.app, "check_command_exits", return_value=True),
-                patch.object(
-                    app_module.app,
-                    "exec_cmd",
-                    return_value=(0, "42;cluster", ""),
-                ) as execute,
+                    patch.object(app_module.app,
+                                 "check_command_exits",
+                                 return_value=True),
+                    patch.object(
+                        app_module.app,
+                        "exec_cmd",
+                        return_value=(0, "42;cluster", ""),
+                    ) as execute,
             ):
                 result = self.invoke(["start", "job", str(path), "--ci"])
 
@@ -707,13 +754,15 @@ class CommandTests(unittest.TestCase):
             path.touch()
 
             with (
-                patch.object(app_module.app, "check_command_exits", return_value=True),
-                patch.object(
-                    app_module.app,
-                    "exec_cmd",
-                    return_value=(0, "42", ""),
-                ) as execute,
-                patch.object(jobs_module.time, "sleep"),
+                    patch.object(app_module.app,
+                                 "check_command_exits",
+                                 return_value=True),
+                    patch.object(
+                        app_module.app,
+                        "exec_cmd",
+                        return_value=(0, "42", ""),
+                    ) as execute,
+                    patch.object(jobs_module.time, "sleep"),
             ):
                 result = self.invoke(["start", "job", str(path), "--ci"])
 
@@ -730,28 +779,28 @@ class CommandTests(unittest.TestCase):
             path.touch()
 
             with (
-                patch.object(app_module.app, "check_command_exits", return_value=True),
-                patch.object(
-                    app_module.app,
-                    "exec_cmd",
-                    return_value=(0, "42", ""),
-                ) as execute,
-                patch.object(
-                    jobs_module.time,
-                    "monotonic",
-                    side_effect=[0.0, 0.001, 0.02, 0.02],
-                ),
+                    patch.object(app_module.app,
+                                 "check_command_exits",
+                                 return_value=True),
+                    patch.object(
+                        app_module.app,
+                        "exec_cmd",
+                        return_value=(0, "42", ""),
+                    ) as execute,
+                    patch.object(
+                        jobs_module.time,
+                        "monotonic",
+                        side_effect=[0.0, 0.001, 0.02, 0.02],
+                    ),
             ):
-                result = self.invoke(
-                    [
-                        "start",
-                        "job",
-                        str(path),
-                        "--ci",
-                        "--registration-timeout",
-                        "0.01",
-                    ]
-                )
+                result = self.invoke([
+                    "start",
+                    "job",
+                    str(path),
+                    "--ci",
+                    "--registration-timeout",
+                    "0.01",
+                ])
 
         self.assertEqual(result.exit_code, 1)
         self.assertEqual(result.stdout, "")
@@ -771,8 +820,17 @@ class CommandTests(unittest.TestCase):
             Job(1, "done", 2, None, {"a", "b"}),
         ]
         self.api.get_nodes.return_value = {
-            "a": {"benchmarks": {"peakflops": 1e9}},
-            "b": {"benchmarks": {"peakflops": 2e9, "bandwidth_mem": 3e8}},
+            "a": {
+                "benchmarks": {
+                    "peakflops": 1e9
+                }
+            },
+            "b": {
+                "benchmarks": {
+                    "peakflops": 2e9,
+                    "bandwidth_mem": 3e8
+                }
+            },
         }
         self.api.get_job_roofline.return_value = {
             "1": {
@@ -804,9 +862,12 @@ class CommandTests(unittest.TestCase):
 
         try:
             with (
-                patch.object(app_module, "Connection", return_value=connection),
-                patch.object(app_module, "Api", return_value=self.api) as api_factory,
-                patch.object(app_module.sys, "argv", ["xbat"]),
+                    patch.object(app_module,
+                                 "Connection",
+                                 return_value=connection),
+                    patch.object(app_module, "Api", return_value=self.api) as
+                    api_factory,
+                    patch.object(app_module.sys, "argv", ["xbat"]),
             ):
                 app_module.main(
                     Mock(invoked_subcommand="ls"),
@@ -833,27 +894,23 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             input_path = Path(tmp) / "trace.json"
             input_path.write_text(
-                json.dumps(
-                    {
-                        "traces": [
-                            {
-                                "jobId": 1,
-                                "metric": "FLOPS",
-                                "interval": 1,
-                                "values": [1, 2],
-                                "unit": "FLOPS",
-                            }
-                        ]
-                    }
-                ),
+                json.dumps({
+                    "traces": [{
+                        "jobId": 1,
+                        "metric": "FLOPS",
+                        "interval": 1,
+                        "values": [1, 2],
+                        "unit": "FLOPS",
+                    }]
+                }),
                 encoding="utf-8",
             )
             output_path = Path(tmp) / "plot.png"
 
             try:
                 with (
-                    patch.object(app_module, "Connection") as connection,
-                    patch.object(app_module, "Api") as api_factory,
+                        patch.object(app_module, "Connection") as connection,
+                        patch.object(app_module, "Api") as api_factory,
                 ):
                     result = self.runner.invoke(
                         cli_app,
@@ -884,6 +941,7 @@ class CommandTests(unittest.TestCase):
 
 
 class PlotTests(unittest.TestCase):
+
     def tearDown(self):
         plt.close("all")
 
@@ -928,20 +986,16 @@ class PlotTests(unittest.TestCase):
 
             for index, path in enumerate(paths):
                 path.write_text(
-                    json.dumps(
-                        {
-                            "traces": [
-                                {
-                                    "jobId": index,
-                                    "metric": "FLOPS",
-                                    "table": str(index),
-                                    "interval": 1,
-                                    "values": [1],
-                                    "unit": "FLOP/s",
-                                }
-                            ]
-                        }
-                    ),
+                    json.dumps({
+                        "traces": [{
+                            "jobId": index,
+                            "metric": "FLOPS",
+                            "table": str(index),
+                            "interval": 1,
+                            "values": [1],
+                            "unit": "FLOP/s",
+                        }]
+                    }),
                     encoding="utf-8",
                 )
 
@@ -952,31 +1006,29 @@ class PlotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "roofline.json"
             path.write_text(
-                json.dumps(
-                    {
-                        "node_benchmarks": {
-                            "a": {
-                                "peakflops": 1e12,
-                                "bandwidth_mem": 1e11,
-                            }
-                        },
-                        "jobs": {
-                            "42": {
-                                "node_hashes": ["a"],
-                                "results": {
-                                    "nodes": 4,
-                                    "dp": {
-                                        "total": {
-                                            "operational_intensity": 2,
-                                            "performance": 400,
-                                            "performance_per_node": 100,
-                                        }
-                                    },
+                json.dumps({
+                    "node_benchmarks": {
+                        "a": {
+                            "peakflops": 1e12,
+                            "bandwidth_mem": 1e11,
+                        }
+                    },
+                    "jobs": {
+                        "42": {
+                            "node_hashes": ["a"],
+                            "results": {
+                                "nodes": 4,
+                                "dp": {
+                                    "total": {
+                                        "operational_intensity": 2,
+                                        "performance": 400,
+                                        "performance_per_node": 100,
+                                    }
                                 },
-                            }
-                        },
-                    }
-                ),
+                            },
+                        }
+                    },
+                }),
                 encoding="utf-8",
             )
 
@@ -990,44 +1042,42 @@ class PlotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "roofline.json"
             path.write_text(
-                json.dumps(
-                    {
-                        "node_benchmarks": {
-                            "a": {
-                                "peakflops": 4e12,
-                                "bandwidth_mem": 1e11,
-                            }
-                        },
-                        "jobs": {
-                            "1": {
-                                "node_hashes": ["a"],
-                                "results": {
-                                    "nodes": 4,
-                                    "dp": {
-                                        "total": {
-                                            "operational_intensity": 2,
-                                            "performance": 400,
-                                            "performance_per_node": 100,
-                                        }
-                                    },
-                                },
-                            },
-                            "2": {
-                                "node_hashes": ["a"],
-                                "results": {
-                                    "nodes": 2,
-                                    "dp": {
-                                        "total": {
-                                            "operational_intensity": 3,
-                                            "performance": 600,
-                                            "performance_per_node": 300,
-                                        }
-                                    },
+                json.dumps({
+                    "node_benchmarks": {
+                        "a": {
+                            "peakflops": 4e12,
+                            "bandwidth_mem": 1e11,
+                        }
+                    },
+                    "jobs": {
+                        "1": {
+                            "node_hashes": ["a"],
+                            "results": {
+                                "nodes": 4,
+                                "dp": {
+                                    "total": {
+                                        "operational_intensity": 2,
+                                        "performance": 400,
+                                        "performance_per_node": 100,
+                                    }
                                 },
                             },
                         },
-                    }
-                ),
+                        "2": {
+                            "node_hashes": ["a"],
+                            "results": {
+                                "nodes": 2,
+                                "dp": {
+                                    "total": {
+                                        "operational_intensity": 3,
+                                        "performance": 600,
+                                        "performance_per_node": 300,
+                                    }
+                                },
+                            },
+                        },
+                    },
+                }),
                 encoding="utf-8",
             )
 
@@ -1046,31 +1096,29 @@ class PlotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "roofline.json"
             path.write_text(
-                json.dumps(
-                    {
-                        "node_benchmarks": {
-                            "a": {
-                                "peakflops": 1e12,
-                                "bandwidth_mem": 1e11,
-                            }
-                        },
-                        "jobs": {
-                            "42": {
-                                "node_hashes": ["a"],
-                                "node_hashes_complete": False,
-                                "results": {
-                                    "dp": {
-                                        "total": {
-                                            "operational_intensity": 2,
-                                            "performance": 400,
-                                            "performance_per_node": 100,
-                                        }
+                json.dumps({
+                    "node_benchmarks": {
+                        "a": {
+                            "peakflops": 1e12,
+                            "bandwidth_mem": 1e11,
+                        }
+                    },
+                    "jobs": {
+                        "42": {
+                            "node_hashes": ["a"],
+                            "node_hashes_complete": False,
+                            "results": {
+                                "dp": {
+                                    "total": {
+                                        "operational_intensity": 2,
+                                        "performance": 400,
+                                        "performance_per_node": 100,
                                     }
-                                },
-                            }
-                        },
-                    }
-                ),
+                                }
+                            },
+                        }
+                    },
+                }),
                 encoding="utf-8",
             )
 
