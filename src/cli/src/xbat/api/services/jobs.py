@@ -5,6 +5,7 @@ from ..client import (
     DEFAULT_REQUEST_TIMEOUT,
     DOWNLOAD_REQUEST_TIMEOUT,
     MAX_IDS_PER_REQUEST,
+    RequestTimeout,
 )
 from ..models import Job
 
@@ -19,7 +20,7 @@ class JobService:
         run_ids: list[int] | None = None,
         job_ids: list[int] | None = None,
         *,
-        timeout: tuple[float, float] = DEFAULT_REQUEST_TIMEOUT,
+        timeout: RequestTimeout = DEFAULT_REQUEST_TIMEOUT,
     ) -> list[Job]:
 
         if run_ids is not None and job_ids is not None:

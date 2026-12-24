@@ -3,7 +3,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .auth import AuthService
-from .client import (ApiClient, DEFAULT_REQUEST_TIMEOUT)
+from .client import (
+    ApiClient,
+    DEFAULT_REQUEST_TIMEOUT,
+    DOWNLOAD_REQUEST_TIMEOUT,
+    MAX_IDS_PER_REQUEST,
+    RequestTimeout,
+)
 from .errors import AccessTokenError, InsufficientPermissionsError
 from .models import (
     BenchmarkRun,
@@ -161,7 +167,7 @@ class Api:
         run_ids: list[int] | None = None,
         job_ids: list[int] | None = None,
         *,
-        timeout: tuple[float, float] = DEFAULT_REQUEST_TIMEOUT,
+        timeout: RequestTimeout = DEFAULT_REQUEST_TIMEOUT,
     ) -> list[Job]:
         return self.services.jobs.get_jobs(
             run_ids,
@@ -260,4 +266,8 @@ __all__ = [
     "MeasurementGroup",
     "MeasurementLevel",
     "Project",
+    "DEFAULT_REQUEST_TIMEOUT",
+    "DOWNLOAD_REQUEST_TIMEOUT",
+    "MAX_IDS_PER_REQUEST",
+    "RequestTimeout",
 ]

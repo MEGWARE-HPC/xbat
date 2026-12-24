@@ -38,18 +38,19 @@ class App(typer.Typer):
             try:
                 return super().__call__(*args, **kwargs)
             finally:
-                api = getattr(self, "api", None)
+                api = self._api
+                self._api = None
+
                 try:
                     if api is not None:
                         api.close()
                 finally:
-                    if api is not None:
-                        delattr(self, "api")
                     try:
                         if self.forward_ctx:
                             self.forward_ctx.close()
                     finally:
                         self.forward_ctx = None
+
                         if self.connection:
                             try:
                                 self.connection.close()
@@ -171,7 +172,7 @@ def main(
         app.instance_label += (
             f" ({app.local_port}:{ssh_forwarding_target}:{remote_port})")
 
-    app.api = Api(
+    app._api = Api(
         app.instance_label,
         app.base_url,
         api_version,
