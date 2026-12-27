@@ -109,7 +109,7 @@
                 }
             },
             "unit": "cycles",
-            "description": "Stalls caused by data traffic in cache hierarchy",
+            "description": "Cycles in which execution is stalled (any cause)",
             "aggregation": "sum",
             "uri": "cpu#stall-count"
         },
@@ -145,7 +145,7 @@
                 }
             },
             "unit": "%",
-            "description": "Causes for stalls due to data traffic in cache hierarchy",
+            "description": "Execution stalls and the share caused by outstanding loads in the memory subsystem",
             "uri": "cpu#stalls"
         },
         "SSE Operations": {
