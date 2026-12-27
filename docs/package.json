@@ -19,7 +19,7 @@
     "@nuxtjs/sitemap": "^9.4.1",
     "@pinia/nuxt": "^0.11.3",
     "@vueuse/core": "^13.9.0",
-    "better-sqlite3": "^12.5.0",
+    "better-sqlite3": "^13.2.0",
     "glob": "^15.0.9",
     "nuxt": "^4.7.1",
     "pinia": "^3.0.4",
@@ -44,5 +44,10 @@
         "tar": "8.2.0"
       }
     }
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "@parcel/watcher@2.6.0": true,
+    "better-sqlite3@13.2.0": true
   }
 }
