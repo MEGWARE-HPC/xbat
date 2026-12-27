@@ -1,8 +1,19 @@
-import vuetify, { transformAssetUrls } from "vite-plugin-vuetify";
+import { fileURLToPath } from "node:url";
 import { globSync } from "glob";
-const routes = globSync("./content/**/*.md").map((path) =>
-    path.slice(7, -3).replace(/\d+\./g, "")
-);
+import vuetify, { transformAssetUrls } from "vite-plugin-vuetify";
+
+const contentRoot = fileURLToPath(new URL("./content/", import.meta.url));
+
+const routes = globSync("**/*.md", { cwd: contentRoot }).map((file) => {
+    const route = file
+        .replace(/\\/g, "/")
+        .replace(/\.md$/i, "")
+        .split("/")
+        .map((segment) => segment.replace(/^\d+\./, ""))
+        .join("/");
+
+    return `/${route}`;
+});
 
 export default defineNuxtConfig({
     ssr: true,
@@ -12,6 +23,7 @@ export default defineNuxtConfig({
     modules: [
         (_options, nuxt) => {
             nuxt.hooks.hook("vite:extendConfig", (config) => {
+                config.plugins ??= [];
                 // @ts-expect-error
                 config.plugins.push(vuetify({ autoImport: true }));
             });
@@ -30,6 +42,8 @@ export default defineNuxtConfig({
         }
     },
     fonts: {
+        // Preserve the previous fail-soft behavior when external font providers fail.
+        throwOnError: false,
         families: [
             {
                 name: "Source Sans 3",
@@ -91,7 +105,11 @@ export default defineNuxtConfig({
             }
         }
     },
-    site: { url: "xbat.dev" },
+
+    site: {
+        url: "https://xbat.dev"
+    },
+
     router: {
         options: {
             scrollBehaviorType: "smooth"
